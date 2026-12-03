@@ -315,6 +315,12 @@
   var fbP = null;
   function fb() {
     if (!CONFIGURED) return Promise.reject(new Error('Firebase not configured'));
+    // An older cached HTML page may load the new engine before it includes
+    // approvals.js. Load the shared module before constructing the backend.
+    if (!Approval) return import(BASE + '/approvals.js?v=20261203-approval').then(function () {
+      Approval = window.SIMP_APPROVALS;
+      return fb();
+    });
     if (fbP) return fbP;
     var U = 'https://www.gstatic.com/firebasejs/10.12.2/';
     fbP = Promise.all([
