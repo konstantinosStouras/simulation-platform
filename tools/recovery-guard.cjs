@@ -65,14 +65,13 @@ const clone = value => JSON.parse(JSON.stringify(value));
   assert.equal(await ambiguous.F.backfillRecovery(shared), 0);
   assert.equal(ambiguous.docs.has(recoveryKey(profile.email)), false);
 
-  // An older email for the same student restores the same merged history as the roster.
+  // The same typed student ID with a different email is a separate identity.
+  // Without an explicit correction history it cannot inherit another person's play.
   const alternate = { ...newest, uid: 'alternate', email: 'previous@example.test' };
   const aliases = await harness();
   await aliases.F.backfillRecovery([old, recent, newest, alternate]);
-  assert.deepEqual(aliases.docs.get(recoveryKey(alternate.email)).completed, {
-    'search-v2': recent.completed['search-v2'], portfoliofit: old.completed.portfoliofit
-  });
+  assert.equal(aliases.docs.get(recoveryKey(alternate.email)).completed, undefined);
   assert.equal(aliases.docs.get(recoveryKey(alternate.email)).email, alternate.email);
-  assert.ok(h.writes.every(p => /^simPlatform(Students|Approvals|Recovery)\//.test(p)), 'no simulation database writes');
+  assert.ok(h.writes.every(p => /^simPlatform(Students|Approvals|Recovery|RecoveryAccess)\//.test(p)), 'no simulation database writes');
   console.log('PASS: duplicate completion merge, repeated approved logins, manual marks, revocations, stale backfills and identity isolation');
 })().catch(e => { console.error(e); process.exitCode = 1; });

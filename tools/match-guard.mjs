@@ -137,19 +137,19 @@ ok(!!j.matched['22222222'] && j.via['22222222'] === 'email',
    'THE FIX: an ID typed differently in the two forms is rescued by the record’s e-mail');
 ok(j.unmatched.length === 1 && j.unmatched[0] === '77777777',
    'a rescued ID is NOT reported as “not in this roster” — only the true stranger is');
-ok(!!j.matched['33333999'] && j.matched['33333999'].dur === 120000,
-   'an e-mail-only record matches, and stamps the most recently active of the rows sharing the address');
+ok(!j.matched['33333999'] && j.ambiguous['33333999'],
+   'an e-mail-only record shared by two registrations is refused as ambiguous');
 ok(!j.matched['33333333'], 'the OLDER row sharing that address is not silently stamped too');
 ok(j.via['55555555'] === 'id', 'a record carrying both identities matches by ID (never counted twice)');
 ok(!!j.matched['88888888'] && j.via['88888888'] === 'email',
    'with several records under one typo’d ID, an OLDER record’s address still rescues the student ' +
    '(doneById keeps only the newest record — pass 2 must not skip an unmatched ID’s other addresses)');
 ok(j.unmatched.indexOf('80808080') < 0, 'that rescued ID is not reported as a stranger either');
-ok(!j.matched['66666666'] && Object.keys(j.matched).length === 7,
-   'exactly the seven expected students match — no invented matches');
+ok(!j.matched['66666666'] && Object.keys(j.matched).length === 5,
+   'exactly five unambiguous students match — shared and conflicting identities are withheld');
 const linkSigs = j.links.map(l => l.slice().sort().join('|')).sort();
 ok(linkSigs.length === 2 && linkSigs.indexOf('44440000|44444444') >= 0 &&
-   linkSigs.indexOf('12121212|12129999') >= 0,
+   linkSigs.indexOf('33333333|33333999') >= 0,
    'a record answering to TWO roster rows (ID→one, e-mail→the other) is reported as duplicate evidence');
 
 /* Different students never fuse, however the maps arrive. */
@@ -190,10 +190,10 @@ ok(!!cGina, 'the fast-then-re-register pair clusters together');
 {
   const marked = cCara.entries.find(e => e.key === '33333999');
   const older = cCara.entries.find(e => e.key === '33333333');
-  ok(marked.role === 'fast' && marked.attributed === false && marked.suggest === false,
-     'an e-mail-only fast play cannot be pinned to a profile — the newest registration is kept');
-  ok(older.suggest === true && /cannot be pinned/.test(older.why),
-     'the OLDER duplicate is the suggested removal, and the why says the play was super fast');
+  ok(marked.role === 'registered' && marked.attributed === false && marked.suggest === false,
+     'a shared-email record is not attributed to either profile');
+  ok(older.suggest === false && /conflict|shared/i.test(cCara.caution),
+     'shared identity prompts a caution without suggesting removal');
 }
 /* dan: one row completed (duration unknown → proper), the other only
    registered → the registered-only profile is the suggested removal (the
@@ -201,10 +201,10 @@ ok(!!cGina, 'the fast-then-re-register pair clusters together');
 {
   const played = cDan.entries.find(e => e.key === '44444444');
   const regd = cDan.entries.find(e => e.key === '44440000');
-  ok(played.role === 'played' && played.suggest === false, 'the profile carrying the play is kept');
-  ok(regd.role === 'registered' && regd.suggest === true &&
-     /never played/.test(regd.why),
-     'the profile that only registered is the suggested removal');
+  ok(played.role === 'registered' && played.suggest === false, 'conflicting ID and email assign no play');
+  ok(regd.role === 'registered' && regd.suggest === false &&
+     /conflict|shared/i.test(cDan.caution),
+     'conflicting identity never suggests deleting either registration');
 }
 ok(clusters.every(c => c.entries.some(e => !e.suggest)),
    'a suggestion NEVER covers a whole cluster (something is always kept)');

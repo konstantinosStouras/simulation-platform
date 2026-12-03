@@ -36,6 +36,11 @@ async function seed(path, data) {
   createServer(async (req, res) => {
     try {
       const url = new URL(req.url, 'http://localhost');
+      if (url.pathname === '/lab/search-v2/') {
+        res.setHeader('Content-Type', 'text/html');
+        res.end('<!doctype html><title>Synthetic handoff fixture</title><script>window.SIMP_EXPECT="search-v2"</script><script src="/simulation/prefill.js"></script><pre id="profile"></pre><button id="complete" onclick="window.simpMarkCompleted()">Complete synthetic simulation</button><script>document.getElementById("profile").textContent=JSON.stringify(window.SIMP_HANDOFF)</script>');
+        return;
+      }
       if (url.pathname === '/lab/answerarena/arena-config.js') { res.setHeader('Content-Type', 'text/javascript'); res.end(''); return; }
       if (!url.pathname.startsWith('/simulation/')) { res.writeHead(404); res.end(); return; }
       const relative = decodeURIComponent(url.pathname.slice('/simulation/'.length));

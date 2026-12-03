@@ -313,19 +313,20 @@
   function cycleGlyph(v) { return v === 'yes' ? ' ✓' : v === 'no' ? ' —' : ''; }
   function uidsOf(row, rows) {
     var groups = C.groupByStudent(rows || lastRows || []);
-    return (groups[C.rowKey(row)] || {}).uids || [row.uid];
+    return (groups[C.rowKey(row, groups)] || {}).uids || [row.uid];
   }
   function renderRoster(rows) {
     lastRows = rows;
     /* Newest first, one row per student: a log-out + re-registration (or a
-       second device) mints a new uid, so collapse by student ID keeping the
-       most recent record. The group remembers EVERY uid behind a displayed
+       second device) mints a new uid, so collapse repeat identities keeping the
+       most recent record. Conflicting emails under one ID stay separate.
+       The group remembers EVERY uid behind a displayed
        row, so deleting it also removes its collapsed duplicates — and its
        merged completion map, so a ✓ that the student's browser pushed to a
        duplicate is not hidden by the newest doc (completions.js). */
     var seen = {};
     var groups = C.groupByStudent(rows);
-    var keyOf = C.rowKey;
+    var keyOf = function (r) { return C.rowKey(r, groups); };
     var uidsOf = function (r) { return (groups[keyOf(r)] || {}).uids || [r.uid]; };
     var refsOf = function (r) {
       return (groups[keyOf(r)] || {}).refs || [{ uid: r.uid, email: r.email || null }];
@@ -939,7 +940,7 @@
         // Unknown identities make absence inconclusive, even if most records
         // matched or only one roster mark would be removed. Keep safe stamps,
         // but never offer these removals (manual or automatic verification).
-        if (unidentifiedCompleted) { identityHeldRevokes++; return; }
+        if (unidentifiedCompleted || (join.ambiguous && join.ambiguous[k])) { identityHeldRevokes++; return; }
         if (inDupCluster[k]) { dupHeldRevokes++; return; }   // possibly the same person as a matched row — pop-up decides
         revokes.push({ rows: g.refs, who: head.name || head.studentId || head.uid });
       });
@@ -953,6 +954,7 @@
           ' record(s) have no usable student ID or e-mail; ' + identityHeldRevokes +
           ' unmatched completion mark(s) were preserved. Missing identity is not evidence of non-completion.'
         : '';
+      if (join.ambiguousRecords) identityNote += ' — ' + join.ambiguousRecords + ' completed record(s) have conflicting or shared identity; no ambiguous completion was assigned and existing marks were preserved.';
 
       /* The UNATTENDED pass at panel open does only the safe, additive half:
          stamps and identity fills. A removal is the destructive half and
@@ -1047,7 +1049,7 @@
           return (cancelled
             ? cancelled + ' proposed removal(s) were cancelled — the roster still differs from ' + s.title
             : 'Checked ' + checkedN + ' identifiable completed ' + s.title + ' participant(s)' +
-              (unidentifiedCompleted ? ' — verification is incomplete' : ' — the roster already matches'))
+              (unidentifiedCompleted || join.ambiguousRecords ? ' — verification is incomplete' : ' — the roster already matches'))
             + fnote + identityNote + heldNote + heldStampNote + dupRevokeNote + refusedNote + dupNote + tail;
         });
       }

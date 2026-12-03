@@ -8,8 +8,23 @@ service cloud.firestore {
 
     function isAdmin() {
       return request.auth != null
-        && request.auth.token.email != null
-        && request.auth.token.email in ['admin@admin.com'];
+        && request.auth.token.get('email', '') in ['admin@admin.com'];
+    }
+
+    function sameIdentity(a, b) {
+      return a.get('email', '') is string && a.get('studentId', '') is string
+        && b.get('email', '') is string && b.get('studentId', '') is string
+        && a.get('email', '').trim().size() > 0 && a.get('studentId', '').trim().size() > 0
+        && a.get('email', '').trim().lower() == b.get('email', '').trim().lower()
+        && a.get('studentId', '').trim().lower() == b.get('studentId', '').trim().lower();
+    }
+
+    function recoveryAccess() {
+      return get(/databases/$(database)/documents/simPlatformRecoveryAccess/$(request.auth.uid)).data;
+    }
+
+    function ownRegistration() {
+      return get(/databases/$(database)/documents/simPlatformStudents/$(request.auth.uid)).data;
     }
 
     // One public doc: which simulations are active (+ pinned Session IDs).
@@ -77,6 +92,21 @@ service cloud.firestore {
         && request.resource.data.analysisVersion == 'evidence-2026-10-13';
       allow update, delete: if false;
     }
+    // Platform registration is private; only the response owner and instructor
+    // may read it. Public benchmark responses retain their existing schema.
+    match /problemSolvingProfiles/{id} {
+      allow get: if isAdmin() || (request.auth != null && resource.data.owner == request.auth.uid);
+      allow list: if isAdmin();
+      allow create: if request.auth != null
+        && id.matches('[a-zA-Z0-9-]{20,80}')
+        && request.resource.data.keys().hasOnly(['owner', 'profileJson'])
+        && request.resource.data.owner == request.auth.uid
+        && getAfter(/databases/$(database)/documents/problemSolvingResponses/$(id)).data.owner == request.auth.uid
+        && request.resource.data.profileJson is string
+        && request.resource.data.profileJson.size() > 2
+        && request.resource.data.profileJson.size() <= 16000;
+      allow update, delete: if false;
+    }
 
     // Durable approval keyed by SHA-256(JSON.stringify([normalized e-mail,
     // normalized student ID])). Only the instructor may grant or revoke it.
@@ -87,23 +117,36 @@ service cloud.firestore {
       allow list, create, update, delete: if isAdmin();
     }
 
-    // E-mail recovery for returning students on a NEW device / cleared
-    // browser: the registration (plus play-once completion markers) mirrored
-    // under sha256(e-mail). Fetchable only by exact key — you must KNOW the
-    // e-mail; listing is denied — and 'approved' is deliberately NOT in the
-    // field set (approval lives in a separate admin-only collection).
-    // Registration data is what classmates
-    // already know about each other; the admin can delete stale docs.
-    match /simPlatformRecovery/{key} {
-      allow get: if request.auth != null;
+    // Login retains the email + student-ID UX. Each uid supplies that pair in
+    // its private access record; the backend checks BOTH before returning any
+    // demographics. A known email/hash alone no longer reveals a profile.
+    match /simPlatformRecoveryAccess/{uid} {
+      allow get, delete: if isAdmin() || (request.auth != null && request.auth.uid == uid);
       allow list: if false;
-      allow create, update: if request.auth != null
-        && request.resource.data.keys().hasOnly([
+      allow create, update: if request.auth != null && request.auth.uid == uid
+        && request.resource.data.keys().hasOnly(['email', 'studentId'])
+        && request.resource.data.email is string && request.resource.data.studentId is string
+        && request.resource.data.email.size() > 0 && request.resource.data.email.size() <= 320
+        && request.resource.data.studentId.size() > 0 && request.resource.data.studentId.size() <= 200;
+    }
+
+    match /simPlatformRecovery/{key} {
+      allow get: if isAdmin() || (request.auth != null
+        && sameIdentity(resource.data, recoveryAccess()));
+      allow list: if false;
+      function validRecovery() {
+        return request.resource.data.keys().hasOnly([
              'name', 'email', 'studentId', 'age', 'gender',
              'nationality', 'country', 'levelOfStudy', 'workExperience',
              'occupation', 'industry', 'englishFluency', 'createdAt',
              'updatedAt', 'completed'
-           ]);
+           ]) && sameIdentity(request.resource.data, ownRegistration())
+          && key == hashing.sha256(request.resource.data.email.trim().lower()).toHexString().lower();
+      }
+      allow create: if isAdmin() || (request.auth != null && validRecovery());
+      allow update: if isAdmin() || (request.auth != null && validRecovery()
+        && (sameIdentity(resource.data, request.resource.data)
+          || sameIdentity(resource.data, recoveryAccess())));
       allow delete: if isAdmin();
     }
   }

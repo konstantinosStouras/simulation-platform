@@ -24,10 +24,55 @@
   var MAX_AGE_MS = 6 * 60 * 60 * 1000;      // ignore handoffs older than 6 h
   var OBSERVE_MS = 45 * 60 * 1000;          // watch late-built forms this long
 
-  var h = null;
-  try { h = JSON.parse(localStorage.getItem(KEY) || 'null'); } catch (e) {}
-  if (!h || !h.profile || (Date.now() - (h.ts || 0)) > MAX_AGE_MS) return;
-  if (window.SIMP_EXPECT && h.sim !== window.SIMP_EXPECT) return;
+  function ownsHandoff(value) {
+    var current = JSON.parse(localStorage.getItem('simp:profile:v1') || 'null');
+    var uid = localStorage.getItem('simp:profile-uid:v1');
+    var norm = function (s) { return String(s || '').trim().toLowerCase(); };
+    return !!(current && ((value.uid && uid === value.uid) ||
+      (norm(current.email) && norm(current.studentId) &&
+       norm(current.email) === norm(value.profile.email) && norm(current.studentId) === norm(value.profile.studentId))));
+  }
+
+  // Export even on standalone pages: custom app readers use this same
+  // transport rather than racing the one global legacy handoff slot.
+  window.simpReadHandoff = function (expected) {
+    expected = expected || window.SIMP_EXPECT || '';
+    function valid(value) {
+      var age = value && Date.now() - Number(value.ts);
+      return !!(value && value.profile && typeof value.profile === 'object' &&
+        value.sim && (!expected || value.sim === expected) &&
+        Number.isFinite(age) && age >= -60000 && age <= MAX_AGE_MS &&
+        (value.v < 2 || !value.launchId || ownsHandoff(value)));
+    }
+    try {
+      var params = new URLSearchParams(location.search || '');
+      var explicit = params.has('simpLaunch'), token = params.get('simpLaunch');
+      var tabKey = 'simp:tab-handoff:v1:' + expected;
+      var value = null;
+      if (explicit) {
+        // An unknown/expired token is never permission to consume a different
+        // launch or a different student's profile from the compatibility slot.
+        if (!token || !/^[a-zA-Z0-9_-]{16,80}$/.test(token)) return null;
+        value = JSON.parse(localStorage.getItem('simp:launch:v1:' + token) || 'null');
+        if (!valid(value) || value.launchId !== token) return null;
+      } else {
+        try { value = JSON.parse(sessionStorage.getItem(tabKey) || 'null'); } catch (ignore) {}
+        var session = params.get('code') || params.get('session') || params.get('s');
+        if (value && session && String(session).trim().toLowerCase() !== String(value.session || '').trim().toLowerCase()) return null;
+        if (!valid(value)) {
+          value = JSON.parse(localStorage.getItem(KEY) || 'null');
+          // A v2 launch must be explicitly addressed or already bound to this
+          // tab. Only old deployments' v1 snapshots may use the legacy path.
+          if (!valid(value) || value.v >= 2 || value.launchId) return null;
+        }
+      }
+      try { sessionStorage.setItem(tabKey, JSON.stringify(value)); } catch (ignore) {}
+      return value;
+    } catch (e) { return null; }
+  };
+
+  var h = window.simpReadHandoff(window.SIMP_EXPECT);
+  if (!h) return;
 
   var V = {};
   Object.keys(h.profile).forEach(function (k) { V[k] = h.profile[k]; });
@@ -41,10 +86,18 @@
      badge the card "✓ Completed" and block a second play of the same run. */
   window.simpMarkCompleted = function () {
     try {
+      // An old game tab may finish after another student logs into this shared
+      // computer. Never attribute that completion to the new registration.
+      // The stable uid also permits an instructor's correction of name/ID/email.
+      if (!ownsHandoff(h)) return false;
       var m = JSON.parse(localStorage.getItem('simp:completed:v1') || '{}');
-      m[h.sim] = { ts: Date.now(), session: h.session || null };
+      var previous = m[h.sim];
+      if (previous && Number(previous.launchedAt) > Number(h.ts)) return false;
+      m[h.sim] = { ts: Date.now(), session: h.session || null,
+        launchId: h.launchId || null, launchedAt: Number(h.ts) || 0 };
       localStorage.setItem('simp:completed:v1', JSON.stringify(m));
-    } catch (e) {}
+      return true;
+    } catch (e) { return false; }
   };
 
   var LABELS = [
@@ -110,28 +163,29 @@
     if (val == null || val === '') return;
     val = String(val);
     if (el.tagName === 'SELECT') {
-      if (el.value) return;
+      if (el.value) return true;
       for (var i = 0; i < el.options.length; i++) {
         var o = el.options[i];
         if (o.value.toLowerCase() === val.toLowerCase() || o.text.trim().toLowerCase() === val.toLowerCase()) {
           setNative(el, o.value);
-          return;
+          return true;
         }
       }
       return;
     }
     if (el.type === 'radio') {
       var group = document.querySelectorAll('input[type="radio"][name="' + el.name + '"]');
-      for (var j = 0; j < group.length; j++) if (group[j].checked) return;
+      for (var j = 0; j < group.length; j++) if (group[j].checked) return true;
       // Whole-word match, so "Male" can never select the "Female" option.
       var own = (el.value || '') + ' ' + labelText(el);
       var re = new RegExp('(^|[^a-z0-9])' + val.replace(/[.*+?^${}()|[\]\\]/g, '\\$&') + '($|[^a-z0-9])', 'i');
-      if (re.test(own)) el.click();
+      if (re.test(own)) { el.click(); return true; }
       return;
     }
-    if (el.value && el.value.trim()) return;
+    if (el.value && el.value.trim()) return true;
     if (el.type === 'number') { var n = parseFloat(val); if (isNaN(n)) return; val = String(n); }
     setNative(el, val);
+    return true;
   }
   function pass() {
     var els = document.querySelectorAll('input, select, textarea');
@@ -139,7 +193,9 @@
       var el = els[i];
       if (done.has(el) || SKIP_TYPES[el.type] || el.disabled || el.readOnly) continue;
       var key = keyFor(el);
-      if (key) { fill(el, key); done.add(el); }
+      // A select may appear before its asynchronous options. Retry after the
+      // next DOM mutation until an accepted value actually exists.
+      if (key && fill(el, key)) done.add(el);
     }
   }
 

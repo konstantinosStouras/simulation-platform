@@ -17,6 +17,10 @@ let r={path:'sessions/s/participants/u',data:clone(old),id:'old',email:'old@exam
 let out=await U.run(c('ideasearchlab'),[r],p,[p],[p]);assert.equal(out.updated,1);
 let updated=docs.get(r.path);assert.equal(updated.platform.studentId,'NEW');assert.equal(updated.demographics.ucdStudentId,'NEW');assert.equal(updated.demographics.workExperience,5);assert.equal(updated.demographics.customAnswer,'keep');
 assert.deepEqual(updated.surveyAnswers,old.surveyAnswers);assert.deepEqual(updated.votedFor,old.votedFor);assert.equal(updated.joinedAt,123);
+assert.equal(updated.platform.email,p.email);assert.equal(updated.platform.source,'simulation-platform');
+assert.equal(U.matches({id:'   ',email:''},[{studentId:'',email:''}]),false,'blank identities never match');
+const invalid=U.participantPatch('portfoliofit',{data:{registration:{workExperience:2}}},{workExperience:'not a number'},[{id:'workExperience',type:'number'}]);
+assert.equal(invalid['registration.workExperience'],undefined,'never write NaN to an existing registration');
 docs.set(r.path,clone(old));writes=[];
 out=await U.run(c('ideasearchlab'),[r],p,[p],[p,{uid:'other',studentId:'OLD'}]);assert.equal(out.skipped,1);assert.equal(writes.length,0);
 for(const adapter of ['answerarena','portfoliofit']){
@@ -24,6 +28,7 @@ const data={studentId:'OLD',participantId:'OLD',registration:{age:'25-34',workEx
 docs.set('participants/u',clone(data));
 out=await U.run(c(adapter),[{path:'participants/u',id:'old',email:'',data}],p,[p],[p]);assert.equal(out.updated,1);
 updated=docs.get('participants/u');assert.deepEqual(updated.scores,data.scores);assert.equal(updated.updatedAt,123);assert.equal(updated.registration.unrelated,'keep');assert.equal(updated.registration.workExperience,5);
+assert.equal(updated.platform.name,p.name);assert.equal(updated.platform.email,p.email);assert.equal(updated.platform.studentId,p.studentId);
 }
 docs=new Map([
 ['events/a',{run_id:'run',participant_code:'P',pid:'OLD',event:'registration',question_id:'platform_age',answer:'25-34',t:10}],
@@ -34,5 +39,7 @@ docs=new Map([
 out=await U.run(c('search-v2'),[{path:'events/b',id:'old',data:clone(docs.get('events/b'))}],p,[p],[p]);assert.equal(out.updated,1);
 assert.equal(docs.get('events/a').answer,'35-44');assert.equal(docs.get('events/a').pid,'NEW');assert.equal(docs.get('events/a').t,10);
 assert.equal(JSON.parse(docs.get('events/b').info).total_score,40);assert.equal(docs.get('events/c').pid,'OTHER');assert.equal(docs.get('participants/run__P').total_score,40);
+assert.equal(JSON.parse(docs.get('events/b').info).platform.email,p.email);
+assert.equal(docs.get('participants/run__P').platform.name,p.name);
 console.log('PASS: explicit update supports four adapters, historical identity matching, ambiguous-match refusal, and preserves gameplay/scores/timestamps');
 })().catch(e=>{console.error(e);process.exitCode=1;});

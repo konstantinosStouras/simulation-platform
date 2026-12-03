@@ -136,18 +136,19 @@ window.SIMP_VERIFY = (function () {
           var cs = x.completedSessions || {};
           var sids = Object.keys(cs);
           if (!sids.length && x.status !== 'done') return;      // not completed
-          var id = pid(x.participantId);
+          var id = pid((x.platform && x.platform.studentId) || x.participantId);
           /* The account e-mail is null for the anonymous intake flow, but an
              admin-added e-mail question lands in the intake answers — stored
              on the participant doc as `registration` (finishRegister in
              arena-app.js). */
-          var em = email(x.email) || emailInAnswers(x.registration || x.answers);
+          var em = email(x.platform && x.platform.email) || email(x.email) || emailInAnswers(x.registration || x.answers);
           if (!id && !em) return;                 // nothing identifying at all
-          var best = { ts: Number(x.updatedAt) || 0, session: null };
+          var best = { ts: 0, session: null };
           sids.forEach(function (sid) {
-            var ts = Number(cs[sid]) || 0;
+            var ts = tsMs(cs[sid]);
             if (ts >= best.ts) best = { ts: ts, session: sid === '_none' ? null : (codeById[sid] || null) };
           });
+          if (!sids.length) best.ts = tsMs(x.updatedAt);
           profileRecords.push({ path: 'participants/' + d.id, data: x, id: id, email: em });
           best.id = id; best.email = em;
           best.dur = durMs(x.createdAt, best.ts || x.updatedAt);
@@ -352,10 +353,10 @@ window.SIMP_VERIFY = (function () {
           records++;
           var x = d.data();
           if (x.status !== 'done') return;
-          var id = pid(x.studentId || (x.registration && x.registration.studentId));
+          var id = pid((x.platform && x.platform.studentId) || x.studentId || (x.registration && x.registration.studentId));
           /* Its default registration form has no e-mail question, but an
              admin-added one lands in the registration answers. */
-          var em = email(x.email) || emailInAnswers(x.registration);
+          var em = email(x.platform && x.platform.email) || email(x.email) || emailInAnswers(x.registration);
           // A session may deliberately skip registration. Its anonymous
           // finishers are still completed records, not evidence of absence.
           if (!id && !em) { unidentifiedCompleted++; return; }
@@ -376,7 +377,7 @@ window.SIMP_VERIFY = (function () {
       });
     },
 
-    /* Search for Knowledge — no participant documents at all: it logs one
+    /* Search for Knowledge logs one
        event per action, and the platform launch carries the student ID as
        PROLIFIC_PID (events.pid). Finishing logs 'session_end', so that single
        equality query IS the completion list (and keeps this off the full,
@@ -387,22 +388,28 @@ window.SIMP_VERIFY = (function () {
         c.D.getDocs(c.D.query(c.D.collection(c.fs, 'events'), c.D.where('event', '==', 'session_end'))),
         c.D.getDocs(c.D.query(c.D.collection(c.fs, 'events'), c.D.limit(1)))
       ]).then(function (r) {
-        var done = {}, profileRecords = [];
+        var done = {}, doneByEmail = {}, profileRecords = [];
         r[0].forEach(function (d) {
           var x = d.data();
-          var id = pid(x.pid);
-          if (!id || id === 'anon') return;
-          profileRecords.push({ path: 'events/' + d.id, data: x, id: id, email: '' });
-          keep(done, id, {
+          var info = {};
+          try { info = JSON.parse(x.info || '{}') || {}; } catch (_) {}
+          var plat = x.platform || info.platform || {};
+          var id = pid(plat.studentId || x.pid);
+          if (id === 'anon') id = '';
+          var em = email(plat.email);
+          if (!id && !em) return;
+          profileRecords.push({ path: 'events/' + d.id, data: x, id: id, email: em });
+          var mark = {
             ts: tsMs(x.t),
             session: x.sessionCode ? String(x.sessionCode).toUpperCase() : null,
-            /* The study's log carries no e-mail at all (§11 — the student's
-               name and e-mail never reach it) and no per-participant start
-               stamp on this row, so the ID is the whole identity here. */
-            id: id, email: '', dur: 0
-          });
+            /* New platform launches retain their full profile in the final
+               summary. Legacy direct launches may still have only a pid. */
+            id: id, email: em, dur: 0
+          };
+          if (id) keep(done, id, mark);
+          if (em) keep(doneByEmail, em, mark);
         });
-        return { records: r[0].size || r[1].size, doneById: done, doneByEmail: {}, profileRecords: profileRecords };
+        return { records: r[0].size || r[1].size, doneById: done, doneByEmail: doneByEmail, profileRecords: profileRecords };
       });
     }
 

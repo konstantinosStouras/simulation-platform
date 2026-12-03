@@ -18,3 +18,7 @@ jobs:
           node tools/completion-guard.mjs
           node tools/profile-update-guard.cjs
           node tools/bulk-profile-update-guard.cjs
+          node tools/launch-isolation-guard.cjs
+          node tools/profile-verification-guard.cjs
+          node tools/identity-collision-guard.cjs
+          node tools/match-guard.mjs

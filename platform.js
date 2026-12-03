@@ -13,18 +13,20 @@
   /* Defaults MERGED under any override, so a firebase-config.js written
      before a new path existed can never leave it undefined. */
   var PATHS = Object.assign(
-    { config: 'simPlatform/config', students: 'simPlatformStudents', recovery: 'simPlatformRecovery', approvals: 'simPlatformApprovals' },
+    { config: 'simPlatform/config', students: 'simPlatformStudents', recovery: 'simPlatformRecovery', recoveryAccess: 'simPlatformRecoveryAccess', approvals: 'simPlatformApprovals' },
     window.SIMP_PATHS || {});
   var Approval = window.SIMP_APPROVALS;
 
   var LS_PROFILE = 'simp:profile:v1';   // the student's one-time registration
   var LS_DRAFT   = 'simp:config-draft:v1'; // admin's local (unpublished) activation edits
   var LS_HANDOFF = 'simp:handoff:v1';   // written at launch; read by prefill.js inside each sim
+  var LS_LAUNCH = 'simp:launch:v1:';    // immutable snapshot addressed by the launch URL
   var LS_SYNCED  = 'simp:profile-synced:v1'; // updatedAt of the last profile mirrored to Firestore
   var LS_COMPLETED = 'simp:completed:v1';  // {simKey:{ts,session}} — written by each sim's done screen (via prefill.js's simpMarkCompleted)
   var LS_RECOVERY = 'simp:recovery-synced:v1'; // updatedAt of the last profile mirrored to the e-mail recovery doc
   var LS_REVOKED = 'simp:revoked:v1';      // {simKey: <ms>} tombstones seen from the roster — see revokeCompletion
   var LS_UID = 'simp:profile-uid:v1';       // the identity to which LS_SYNCED applies
+  var profileEpoch = 0;                   // cancels queued writes after logout
 
   /* ---------- catalog ---------- */
   function catalog() { return window.SIMP_CATALOG || []; }
@@ -59,7 +61,7 @@
     /* keep a recovered profile's ORIGINAL registration date */
     p.createdAt = (old && old.createdAt) || p.createdAt || p.updatedAt;
     localStorage.setItem(LS_PROFILE, JSON.stringify(p));
-    syncProfile();
+    syncProfile(old);
     return p;
   }
   /* sha256 hex of the normalized e-mail — the deterministic recovery-doc key
@@ -78,7 +80,8 @@
      null when no registration exists for that e-mail. */
   function recoverByEmail(email, studentId) {
     if (!CONFIGURED) return Promise.resolve(null);
-    return fb().then(function (F) { return F.getRecovery(email); }).then(function (rec) {
+    if (!String(email || '').trim() || !String(studentId || '').trim()) return Promise.resolve(null);
+    return fb().then(function (F) { return F.getRecovery(email, studentId); }).then(function (rec) {
       if (!rec) return null;
       /* When a student ID is supplied it must ALSO match — logging back in
          takes both the e-mail and the university ID used at registration, so
@@ -200,6 +203,7 @@
      overwriting this student's — the shared-computer case. The roster doc
      itself stays (logging out is not unregistering from class). */
   function logout() {
+    profileEpoch++;
     clearProfile();
     try { localStorage.removeItem(LS_HANDOFF); } catch (e) {}
     try { localStorage.removeItem(LS_COMPLETED); } catch (e) {}   // next student starts fresh
@@ -211,29 +215,47 @@
   /* Mirror the saved profile to the Firestore roster, once per change — also
      called at page load, so a profile registered while the platform was still
      in LOCAL mode joins the roster on the student's next visit. */
-  function syncProfile() {
+  var profileSyncP = Promise.resolve();
+  function syncProfile(previous) {
     if (!CONFIGURED) return;
     var p = getProfile();
     if (!p) return;
+    var epoch = profileEpoch;
     /* Separate high-water marks: a browser that synced its roster doc BEFORE
        the e-mail recovery feature existed must still write its recovery doc
        on the next visit (else the student can never log back in by e-mail). */
-    var needStudent = localStorage.getItem(LS_SYNCED) !== p.updatedAt;
-    var needRecovery = localStorage.getItem(LS_RECOVERY) !== p.updatedAt;
-    return fb().then(function (F) { return F.studentUid().then(function (uid) {
+    // Serialize edits so a slower earlier save cannot overwrite a later one,
+    // or replace the recovery proof while its earlier update is in flight.
+    var save = function () {
+      if (epoch !== profileEpoch) return;
+      return fb().then(function (F) { return F.studentUid().then(function (uid) {
+      if (epoch !== profileEpoch) return;
+      var needStudent = localStorage.getItem(LS_SYNCED) !== p.updatedAt;
+      var needRecovery = localStorage.getItem(LS_RECOVERY) !== p.updatedAt;
       var previousUid = localStorage.getItem(LS_UID);
       if (previousUid && previousUid !== uid) needStudent = true;
-      var a = needStudent
+      var proof = previous && previous.email && previous.studentId && needRecovery
+        ? F.prepareRecovery(previous) : Promise.resolve();
+      var a = proof.then(function () {
+        if (epoch !== profileEpoch) return;
+        return needStudent
         ? F.saveStudent(p).then(function () {
+            if (epoch !== profileEpoch) return;
             localStorage.setItem(LS_SYNCED, p.updatedAt);
             localStorage.setItem(LS_UID, uid);
           })
-        : Promise.resolve();
-      var b = needRecovery
-        ? F.saveRecovery(p).then(function () { localStorage.setItem(LS_RECOVERY, p.updatedAt); }).catch(function () {})
-        : Promise.resolve();
-      return Promise.all([a, b]);
-    }); }).catch(function () { /* retried on the next visit */ });
+        : undefined; });
+      // Recovery rules require this uid's saved registration to match. Do not
+      // race its creation/update against the recovery mirror.
+      return a.then(function () {
+        if (epoch !== profileEpoch) return;
+        return needRecovery
+          ? F.saveRecovery(p).then(function () { localStorage.setItem(LS_RECOVERY, p.updatedAt); }).catch(function () {})
+          : undefined;
+      });
+    }); }); };
+    profileSyncP = profileSyncP.then(save, save).catch(function () { /* retried on the next visit */ });
+    return profileSyncP;
   }
 
   /* ---------- activation config ----------
@@ -299,16 +321,35 @@
     var s = sim(key);
     if (!s) return null;
     var profile = getProfile() || {};
+    var launchId = crypto.randomUUID ? crypto.randomUUID() : Array.prototype.map.call(
+      crypto.getRandomValues(new Uint8Array(16)), function (n) { return ('0' + n.toString(16)).slice(-2); }).join('');
+    var snapshot = JSON.stringify({
+      v: 2, launchId: launchId, ts: Date.now(), sim: s.key,
+      session: (session || '').trim() || null, profile: profile,
+      uid: localStorage.getItem(LS_UID) || null
+    });
     try {
-      localStorage.setItem(LS_HANDOFF, JSON.stringify({
-        v: 1, ts: Date.now(), sim: s.key,
-        session: (session || '').trim() || null, profile: profile
-      }));
+      // Remove only expired transport snapshots, never another active launch.
+      for (var i = localStorage.length - 1; i >= 0; i--) {
+        var storedKey = localStorage.key(i);
+        if (storedKey && storedKey.indexOf(LS_LAUNCH) === 0) {
+          try {
+            var old = JSON.parse(localStorage.getItem(storedKey));
+            if (!old || Date.now() - Number(old.ts) > 6 * 60 * 60 * 1000) localStorage.removeItem(storedKey);
+          } catch (ignore) { localStorage.removeItem(storedKey); }
+        }
+      }
+      localStorage.setItem(LS_LAUNCH + launchId, snapshot);
+      // Compatibility for already-deployed simulation versions. Updated apps
+      // resolve the URL token instead, so simultaneous launches cannot collide.
+      localStorage.setItem(LS_HANDOFF, snapshot);
       (s.seeds ? s.seeds(profile, (session || '').trim()) : []).forEach(function (kv) {
         localStorage.setItem(kv[0], kv[1]);
       });
-    } catch (e) { /* storage full/blocked — the sims still work unprefilled */ }
-    return buildLaunch(s, profile, session);
+    } catch (e) { throw new Error('Your registration could not be passed to the simulation. Please allow browser storage and try again.'); }
+    var url = buildLaunch(s, profile, session);
+    if (!s.external) url += (url.indexOf('?') >= 0 ? '&' : '?') + 'simpLaunch=' + encodeURIComponent(launchId);
+    return url;
   }
 
   /* ---------- Firebase backend (lazy; only when configured) ---------- */
@@ -343,7 +384,7 @@
           : D.getFirestore(app);
       } catch (e) { fs = D.getFirestore(app); }
       var confRef = D.doc(fs, PATHS.config);
-      var anonP = null;
+      var anonP = null, anonUser = null;
       function ensureAnon() {
         // Wait for the restored auth state before deciding — auth.currentUser
         // is null while Firebase is still restoring a previous session, and
@@ -355,12 +396,15 @@
         // uids, landing the roster doc under one identity while the approval
         // watch listens to the other's doc, so the instructor's Approve never
         // reached the page until a refresh reunified them.
+        // Another tab can sign out or switch users. A resolved promise must
+        // never keep returning the previous student's uid after that change.
+        if (anonUser && (!auth.currentUser || auth.currentUser.uid !== anonUser.uid)) { anonP = null; anonUser = null; }
         if (anonP) return anonP;
         anonP = new Promise(function (res, rej) {
           var un = A.onAuthStateChanged(auth, function (u) {
             un();
-            if (u) res(u);
-            else A.signInAnonymously(auth).then(function (cred) { res(cred.user); },
+            if (u) { anonUser = u; res(u); }
+            else A.signInAnonymously(auth).then(function (cred) { anonUser = cred.user; res(cred.user); },
               function (e) { anonP = null; rej(e); });   // allow a retry after a failure
           });
         });
@@ -387,11 +431,17 @@
       function setApproval(writer, ref, row, approved) {
         writer.set(ref, Object.assign(Approval.record(row, approved), { updatedAt: D.serverTimestamp() }));
       }
+      function setRecoveryAccess(u, p) {
+        return D.setDoc(D.doc(fs, PATHS.recoveryAccess + '/' + u.uid), {
+          email: String(p.email || '').trim().toLowerCase(),
+          studentId: String(p.studentId || '').trim().toLowerCase()
+        });
+      }
       return {
         auth: auth,
         studentUid: function () { return ensureAnon().then(function (u) { return u.uid; }); },
         adminSignIn: function (email, pass) { return A.signInWithEmailAndPassword(auth, email, pass); },
-        adminSignOut: function () { anonP = null; return A.signOut(auth); },
+        adminSignOut: function () { anonP = null; anonUser = null; return A.signOut(auth); },
         onAuth: function (cb) { return A.onAuthStateChanged(auth, cb); },
         watchConfig: function (cb) {
           return D.onSnapshot(confRef,
@@ -457,6 +507,7 @@
               return Promise.all([data.email ? emailKeyOf(data.email) : null, approvalRef(data)]).then(function (keys) {
                 var batch = D.writeBatch(fs);
                 batch.delete(ref);
+                batch.delete(D.doc(fs, PATHS.recoveryAccess + '/' + uid));
                 if (keys[0]) batch.delete(D.doc(fs, PATHS.recovery + '/' + keys[0]));
                 // Retain a revocation so a new login or repeated migration cannot revive access.
                 if (keys[1]) setApproval(batch, keys[1], data, false);
@@ -510,14 +561,18 @@
            their details by typing just their e-mail. */
         saveRecovery: function (p) {
           return emailKeyOf(p.email).then(function (key) {
-            return ensureAnon().then(function () {
+            return ensureAnon().then(function (u) {
               var doc = {};
               PROFILE_FIELDS.concat(['createdAt', 'updatedAt']).forEach(function (k) {
                 if (p[k] != null && p[k] !== '') doc[k] = p[k];
               });
-              return D.setDoc(D.doc(fs, PATHS.recovery + '/' + key), doc, { merge: true });
+              return D.setDoc(D.doc(fs, PATHS.recovery + '/' + key), doc, { merge: true })
+                .then(function () { return setRecoveryAccess(u, p); });
             });
           });
+        },
+        prepareRecovery: function (p) {
+          return ensureAnon().then(function (u) { return setRecoveryAccess(u, p); });
         },
         /* One fresh read of the whole roster (admin-only per the rules). The
            reconciliation decides from THIS, never from the live-snapshot
@@ -546,8 +601,8 @@
             duplicates = duplicates.slice().sort(C.docNewer);
             var r = duplicates[0];
             // E-mail recovery cannot disambiguate different student IDs.
-            if (duplicates.some(function (other) { return C.rowKey(other) !== C.rowKey(r); })) return false;
-            var completed = groups[C.rowKey(r)].completed;
+            if (duplicates.some(function (other) { return C.rowKey(other, groups) !== C.rowKey(r, groups); })) return false;
+            var completed = groups[C.rowKey(r, groups)].completed;
             return emailKeyOf(r.email).then(function (key) {
               var ref = D.doc(fs, PATHS.recovery + '/' + key);
               return D.runTransaction(fs, function (tx) {
@@ -572,12 +627,20 @@
             });
           })).then(function (results) { return results.filter(Boolean).length; });
         },
-        getRecovery: function (email) {
+        getRecovery: function (email, studentId) {
+          if (!String(email || '').trim() || !String(studentId || '').trim()) return Promise.resolve(null);
           return emailKeyOf(email).then(function (key) {
-            return ensureAnon().then(function () {
-              return D.getDoc(D.doc(fs, PATHS.recovery + '/' + key));
+            return ensureAnon().then(function (u) {
+              // The supplied pair is checked by Firestore BEFORE the private
+              // profile is returned, not merely compared after downloading it.
+              return setRecoveryAccess(u, { email: email, studentId: studentId }).then(function () {
+                return D.getDocFromServer(D.doc(fs, PATHS.recovery + '/' + key));
+              });
             });
-          }).then(function (snap) { return snap.exists() ? snap.data() : null; });
+          }).then(function (snap) { return snap.exists() ? snap.data() : null; }).catch(function (e) {
+            if (e && (e.code === 'permission-denied' || e.code === 'not-found')) return null;
+            throw e;
+          });
         },
         /* Admin-only: stamp a VERIFIED completion onto roster docs — the
            "Verify from <simulation>" reconciliation (one per active
@@ -736,12 +799,14 @@
           }).then(function () { return patch; });
         },
         profileForLaunch: function () {
+          var epoch = profileEpoch;
           return ensureAnon().then(function (u) {
             return D.getDocFromServer(D.doc(fs, PATHS.students + '/' + u.uid));
           }).then(function (snap) {
             if (!snap.exists()) throw new Error('Your registration must be approved before playing.');
             var data = snap.data();
             return readApproval(data, true).then(function (approval) {
+              if (epoch !== profileEpoch) throw new Error('Your sign-in changed. Please sign in again before playing.');
               if (!Approval.decision(data, approval)) throw new Error('Your registration must be approved before playing.');
               return applyProfile(data);
             });

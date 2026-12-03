@@ -33,14 +33,13 @@
      adminNote     shown in the platform admin panel's consoles section
      verify        how the roster's completion ✓ for this simulation is
                    reconciled against the simulation's OWN records — present
-                   only for simulations that store an IDENTIFIABLE participant
-                   record (one carrying the university student ID, the join key
-                   to the platform roster). The admin panel renders one
+                   for simulations with a connected completion adapter.
+                   The admin panel renders one
                    "⟲ Verify from <title>" button per ACTIVE simulation that
                    has this block; simulations without one are deliberately
-                   un-verifiable:
-                     problem-solving — writes to a Google Sheet, no identity
-                     ssc             — team/firm decisions, no student ID
+                   not reconciled by this panel:
+                     problem-solving — private profiles exist; no adapter yet
+                     ssc             — profiles link to firms; ongoing/rejoinable play
                      newsvendor      — cross-origin, another project entirely
                      jagged          — collects nothing at all
                    Fields:
@@ -77,10 +76,10 @@ window.SIMP_CATALOG = [
         messagingSenderId: '368057681732',
         appId: '1:368057681732:web:35d8aba8d387abc364f911'
       },
-      idNote: 'the student ID carried over from the platform launch (participant.platform.studentId) or, for students who opened the app from a direct link, the Student ID they typed into the session’s own registration form (demographics — the default ucdStudentId field, or any field labelled Student ID), on participants who completed the study in the sessions this admin account created; plus any real e-mail its records carry (the handoff’s platform.email, a healed participant e-mail, or an address typed into a registration field — the synthetic @simplatform throwaway logins never count). The pass also FILLS the matched records’ real name and e-mail from this roster (fill-empty — a record already carrying real details is never touched)'
+      idNote: 'the student ID and email saved from the platform registration, or the simulation’s own registration for direct visitors. Verification reads completed participants in this instructor’s sessions and leaves simulation records unchanged. Conflicting identities are reported without assigning a completion.'
     },
     adminUrl: '/lab/ideasearchlab/admin/', adminAuth: 'firebase',
-    adminNote: 'Instructor account on the “ideasearchlab” Firebase project. Students get a silent throwaway login (no account screen); their join code arrives pre-filled and the registration auto-submits from the platform data, consent statements included (carried from the platform launch, stamped consentVia on the participant record).'
+    adminNote: 'Use your Ideation Challenge instructor account. Platform launches carry the complete saved registration into the participant record and export. Students answer only simulation-specific questions that the platform cannot supply.'
   },
   {
     key: 'portfoliofit', title: 'PortfolioFit', icon: '🧩',
@@ -98,10 +97,10 @@ window.SIMP_CATALOG = [
         messagingSenderId: '346443957980',
         appId: '1:346443957980:web:d5987b2a470a401e7d5619'
       },
-      idNote: 'the University Student ID from its registration form (participants.studentId), plus any e-mail typed into an admin-added registration question, on players whose record reached status “done” (survey submitted)'
+      idNote: 'the student ID and email in the saved platform profile, or the simulation’s own registration for direct visitors, on players who submitted the final survey'
     },
     adminUrl: '/lab/portfoliofit/?admin', adminAuth: 'firebase',
-    adminNote: 'Opens with ?admin; email/password on the “stouras-portfoliofit” Firebase project. Its in-game registration form auto-fills from the platform registration (prefill drop-in wired).'
+    adminNote: 'Use your PortfolioFit instructor account. The complete platform registration is saved with each participant, including when the session’s registration page is disabled, and included in participant exports.'
   },
   {
     key: 'answerarena', title: 'Answer Arena', icon: '⚖️',
@@ -112,10 +111,10 @@ window.SIMP_CATALOG = [
       adapter: 'answerarena',
       /* the arena publishes its own config file, loaded by the admin page */
       configGlobal: 'ARENA_FIREBASE',
-      idNote: 'the University Student ID typed into its intake form (participants.participantId), plus any e-mail on the record or typed into an intake question, on participants with a completed session'
+      idNote: 'the student ID and email in the saved platform profile, or the simulation’s own intake for direct visitors, on participants with a completed session'
     },
     adminUrl: '/lab/answerarena/?admin', adminAuth: 'firebase',
-    adminNote: 'Opens with ?admin (same store pattern as Sustainable Supply Chains). Without a session code students play the default config. Its intake form auto-fills from the platform registration.'
+    adminNote: 'Use your Answer Arena instructor account. The complete platform registration is saved with each participant and included in exports. Without a session code students play the default configuration.'
   },
   {
     key: 'problem-solving', title: 'Problem Solving', icon: '🧠',
@@ -123,7 +122,7 @@ window.SIMP_CATALOG = [
     blurb: 'Discover the hidden rule behind number triples, then state it and rate your confidence.',
     session: 'none',
     adminUrl: '/lab/problem-solving/?admin', adminAuth: 'open',
-    adminNote: 'Open with ?admin — analytics are fetched from its Google Sheet (Apps Script).'
+    adminNote: 'Public reports show anonymous gameplay. “Download CSV with registration” requires your platform instructor account and joins each response to its private platform registration. Ordinary CSV downloads remain anonymous.'
   },
   {
     key: 'ssc', title: 'Sustainable Supply Chains', icon: '🚲',
@@ -131,7 +130,7 @@ window.SIMP_CATALOG = [
     blurb: 'Competing e-bike firms source components worldwide: bullwhip, logistics, tariffs, competition and ESG.',
     session: 'auto', sessionParam: 'code',
     adminUrl: '/sustainable-supply-chains/admin/', adminAuth: 'firebase',
-    adminNote: 'Email/password per SSC_ADMIN_EMAILS in sustainable-supply-chains/firebase-config.js (localStorage demo mode needs no password). Create sessions in its Sessions tab.'
+    adminNote: 'Use your Sustainable Supply Chains instructor account and create a class in Sessions. Data shows private participant registrations linked to firms. Exports include Participants and ParticipantRounds with the full platform registration and matched firm results.'
   },
   {
     key: 'newsvendor', title: 'Newsvendor Game', icon: '📰',
@@ -166,10 +165,10 @@ window.SIMP_CATALOG = [
         messagingSenderId: '9761548035',
         appId: '1:9761548035:web:13d1cda30bbe35aeec2b36'
       },
-      idNote: 'the student ID the platform sends as PROLIFIC_PID — it becomes the study’s participant_code and is carried as events.pid on the “session_end” row (its log carries no e-mail by design, so the ID is the only join key here)'
+      idNote: 'the student ID and email in the completed run’s saved platform profile. Older records without a full profile are matched using their participant ID.'
     },
     adminUrl: '/lab/search-v2/admin/', adminAuth: 'firebase',
-    adminNote: 'Email/password per ADMIN_EMAILS in lab/search-v2/firebase-config.js. The launch link mirrors its canonical Prolific link, with the student ID as PROLIFIC_PID.'
+    adminNote: 'Use your Search instructor account. Platform launches save the complete registration with the participant and run summary, and exports include those fields alongside gameplay. A claimed participant code can resume only in its original browser unless the instructor releases it.'
   },
   {
     key: 'jagged', title: 'Trust the AI?', icon: '🤖',

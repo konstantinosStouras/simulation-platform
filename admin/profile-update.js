@@ -19,10 +19,17 @@ window.SIMP_PROFILE_UPDATE = (function () {
     return all;
   }
   function matches(record, ids) {
+    var id = norm(record.id), em = norm(record.email);
     return ids.some(function (p) {
-      return (record.id && norm(record.id) === norm(p.studentId)) ||
-        (record.email && norm(record.email) === norm(p.email));
+      return (id && id === norm(p.studentId)) || (em && em === norm(p.email));
     });
+  }
+  function platformProfile(p) {
+    var out = { source: 'simulation-platform' };
+    keys.concat(['createdAt', 'updatedAt']).forEach(function (k) {
+      if (p[k] != null) out[k] = String(p[k]);
+    });
+    return out;
   }
   function fieldKey(f) {
     if (keys.indexOf(f.id) >= 0) return f.id;
@@ -32,14 +39,17 @@ window.SIMP_PROFILE_UPDATE = (function () {
   }
   function formPatch(existing, fields, profile, prefix) {
     var patch = {}, byId = {};
-    (fields || []).forEach(function (f) { if (f && f.id) byId[f.id] = f; });
+    (Array.isArray(fields) ? fields : []).forEach(function (f) { if (f && f.id) byId[f.id] = f; });
     // Only registration fields: never survey responses or game answers.
     Object.keys(existing || {}).forEach(function (id) { if (!byId[id]) byId[id] = {id:id}; });
     Object.keys(byId).forEach(function (id) {
-      if (/[.\[\]*/~]/.test(id)) return;
+      if (/[.\[\]*/~]/.test(id) || /^__.*__$/.test(id)) return;
       var f=byId[id], k=fieldKey(f); if (!k || profile[k] == null) return;
       var value=String(profile[k]);
-      if (f.type === 'number' || typeof (existing || {})[id] === 'number') value=Number(value);
+      if (f.type === 'number' || typeof (existing || {})[id] === 'number') {
+        value=Number(value);
+        if (!isFinite(value) || (f.min != null && value < f.min) || (f.max != null && value > f.max)) return;
+      }
       if (Array.isArray(f.options) && f.options.length && !f.options.some(function (o) { return String(typeof o === 'object' ? o.value : o) === String(value); })) return;
       patch[prefix+'.'+id]=value;
     });
@@ -47,15 +57,18 @@ window.SIMP_PROFILE_UPDATE = (function () {
   }
   function participantPatch(adapter, r, p, fields) {
     var patch = {};
+    // Keep every platform field even when this simulation's form asks fewer
+    // questions. Dotted writes retain provenance and all gameplay fields.
+    var full = platformProfile(p);
+    Object.keys(full).forEach(function (k) { patch['platform.'+k]=full[k]; });
     if (adapter === 'ideasearchlab') {
-      keys.forEach(function (k) { patch['platform.'+k]=String(p[k] == null ? '' : p[k]); });
-      patch.name=p.name; patch.email=p.email;
+      if (p.name != null) patch.name=p.name;
+      if (p.email != null) patch.email=p.email;
       Object.assign(patch,formPatch(r.data.demographics,fields,p,'demographics'));
     } else {
       patch[adapter === 'answerarena' ? 'participantId' : 'studentId']=p.studentId;
-      // Keep the existing schema: no new name/email columns where none existed.
-      if (r.data.name != null) patch.name=p.name;
-      if (r.data.email != null) patch.email=p.email;
+      if (p.name != null) patch.name=p.name;
+      if (p.email != null) patch.email=p.email;
       Object.assign(patch,formPatch(r.data.registration,fields,p,'registration'));
     }
     return patch;
@@ -78,20 +91,31 @@ window.SIMP_PROFILE_UPDATE = (function () {
       if (e.event === 'registration' && /^platform_/.test(e.question_id || '')) {
         var key=e.question_id.slice(9); if(keys.indexOf(key)>=0 && p[key]!=null) patch.answer=String(p[key]);
       }
+      if (e.event === 'session_end') {
+        var full=platformProfile(p);
+        Object.keys(full).forEach(function(k){ patch['platform.'+k]=full[k]; });
+      }
       if (e.event === 'session_end' && e.info) {
         var info; try {info=JSON.parse(e.info);} catch(_) {throw new Error('Cannot safely update malformed session summary');}
-        info.pid=p.studentId; patch.info=JSON.stringify(info);
+        if (!info || typeof info !== 'object' || Array.isArray(info)) throw new Error('Cannot safely update malformed session summary');
+        info.pid=p.studentId;
+        info.platform=Object.assign({}, info.platform || {}, platformProfile(p));
+        patch.info=JSON.stringify(info);
       }
       jobs.push({ref:c.D.doc(c.fs,'events',d.id),patch:patch});
     });
     var ref=c.D.doc(c.fs,'participants',x.run_id+'__'+String(x.participant_code).toUpperCase());
     var snap=await c.D.getDoc(ref);
-    if(snap.exists()) jobs.push({ref:ref,patch:{pid:p.studentId}});
+    if(snap.exists()) {
+      var pp={pid:p.studentId}, full=platformProfile(p);
+      Object.keys(full).forEach(function(k){ pp['platform.'+k]=full[k]; });
+      jobs.push({ref:ref,patch:pp});
+    }
     return jobs;
   }
   async function run(c, records, profile, mine, roster) {
     var own=identities(mine), others=identities(roster.filter(function(r){return !mine.some(function(m){return m.uid===r.uid;});}));
-    var updated=0, skipped=0, seen={};
+    var updated=0, skipped=0, seen=Object.create(null);
     for (var i=0;i<records.length;i++) {
       var r=records[i]; if(!matches(r,own))continue;
       if(matches(r,others)){skipped++;continue;}

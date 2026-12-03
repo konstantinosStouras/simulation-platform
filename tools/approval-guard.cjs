@@ -74,7 +74,7 @@ const student = { name: 'Returning Student', email: 'returning@example.test', st
   await P.logout();
   await F.saveStudent({ ...student, studentId: 'someone-else', email: 'else@example.test' });
   await assert.rejects(() => F.profileForLaunch(), /approved/);
-  assert.ok(h.writes.every(p => /^simPlatform(Students|Recovery|Approvals)\//.test(p)), 'no simulation writes');
+  assert.ok(h.writes.every(p => /^simPlatform(Students|Recovery|RecoveryAccess|Approvals)\//.test(p)), 'no simulation writes');
 
   // A restored profile's sync timestamp belongs to its original auth uid.
   const storage = new Map([['simp:profile:v1', JSON.stringify(student)],

@@ -136,7 +136,7 @@
       <h2>Registered students</h2>
       <div id="roster-local" hidden>
         <p class="hint">A central roster needs the Firebase backend. In LOCAL mode each student's details stay
-        in their own browser (and still flow into every simulation at launch) — collect participation from each
+        in their own browser (and flow into supported simulations at launch) — collect participation from each
         simulation's own data exports instead.</p>
       </div>
       <div id="roster-fb" hidden>
@@ -146,7 +146,7 @@
         click the <strong>Approved</strong> or a simulation column header to filter
         (all → only ✓ → only —).</p>
         <p class="hint">A <strong>⟲ Verify from …</strong> button appears for every <em>active</em> simulation
-        that keeps an identifiable participant record: it reads that simulation's own backend — the ground
+        with a connected completion adapter: it reads that simulation's own backend — the ground
         truth — and matches every registered student on the <strong>university student ID and/or the
         e-mail</strong> on record (so an ID typed differently in the two forms no longer loses the match),
         fixing the column for students whose browser never reported back. <strong>This also runs by itself</strong>
@@ -156,8 +156,10 @@
         registrations</strong>, which are raised in a pop-up listing each entry with a suggestion on which to
         remove (a profile that only registered while its duplicate carries the play data, or a super-fast play
         made before re-registering to play properly) — nothing is ever deleted without your say-so.
-        Simulations that collect no identifiable data (Problem Solving, Sustainable Supply
-        Chains, Newsvendor, Trust the AI?) have nothing to reconcile against, so they show no button.</p>
+        Shared or conflicting identities are reported without assigning a completion or suggesting a deletion.
+        Problem Solving and Sustainable Supply Chains include full platform registrations in their own
+        instructor exports, but have no completion-verification button here. Newsvendor has no automatic
+        registration transfer, and Trust the AI? does not store participant or play data.</p>
         <p class="hint"><strong>Approve all</strong> / <strong>Revoke all</strong> set the approval of every
         student shown in one click — with a column filter on they act only on the rows displayed (so you can,
         say, filter to the students who have answered a simulation and approve just those).
@@ -198,16 +200,16 @@
 <script src="/lab/answerarena/arena-config.js"></script>
 <script>window.SIMP_BASE = '..';</script>
 <script src="../answers.js"></script>
-<script src="../completions.js"></script>
+<script src="../completions.js?v=20261203-profile"></script>
 <script src="../catalog.js"></script>
 <script src="../approvals.js"></script>
-<script src="../platform.js?v=20261203-recovery"></script>
+<script src="../platform.js?v=20261203-profile"></script>
 <!-- Roster ↔ simulation matching (student ID and/or e-mail) + duplicate
      detection — pure logic, offline-tested by tools/match-guard.mjs. -->
-<script src="./match.js"></script>
+<script src="./match.js?v=20261203-profile"></script>
 <!-- Per-simulation completion readers for the roster's Verify buttons. -->
-<script src="./verify.js"></script>
-<script src="./profile-update.js"></script>
-<script src="./admin.js?v=20261203-approval"></script>
+<script src="./verify.js?v=20261203-profile"></script>
+<script src="./profile-update.js?v=20261203-profile"></script>
+<script src="./admin.js?v=20261203-profile"></script>
 </body>
 </html>

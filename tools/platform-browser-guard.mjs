@@ -1,0 +1,61 @@
+/* Local Auth + Firestore emulators required. Real UI and SDK, synthetic data only. */
+import assert from 'node:assert/strict';
+import { spawn } from 'node:child_process';
+import { createRequire } from 'node:module';
+import { pathToFileURL, fileURLToPath } from 'node:url';
+import { resolve, dirname } from 'node:path';
+const require=createRequire(import.meta.url), A=require('../answers.js');
+const root=resolve(dirname(fileURLToPath(import.meta.url)),'..');
+const {chromium}=await import(process.env.PW ? pathToFileURL(process.env.PW).href : 'playwright');
+const server=process.env.USE_RUNNING_FIXTURE ? null : spawn(process.execPath,['tools/approval-browser-server.cjs'],{cwd:root,stdio:['ignore','pipe','inherit']});
+if(server)await new Promise((ok,no)=>{server.stdout.on('data',d=>{if(String(d).includes('fixture ready'))ok();});server.on('error',no);server.on('exit',c=>{if(c)no(Error('server failed '+c));});});
+const browser=await chromium.launch({executablePath:process.env.CHROMIUM || (process.platform==='win32'?'C:/Program Files/Google/Chrome/Application/chrome.exe':undefined),headless:true});
+const base='http://127.0.0.1:4175', id='SYNTHETIC-'+Date.now();
+const profile={name:'Synthetic Browser Test',email:id.toLowerCase()+'@example.test',studentId:id,workExperience:'0'};
+for(const [k,v]of Object.entries(A.sets))profile[k]=v[0];
+const errors=[];
+try{
+  const student=await browser.newContext(), admin=await browser.newContext();
+  const page=await student.newPage(), panel=await admin.newPage();
+  page.on('pageerror',e=>errors.push(e.message));
+  page.on('console',m=>{if(m.type()==='error')console.error(m.text());});
+  await page.goto(base+'/simulation/');
+  await page.locator('#btn-go-register').click();
+  const fields={name:'name',email:'email',studentId:'sid',workExperience:'workexp',age:'age',gender:'gender',nationality:'nationality',country:'country',levelOfStudy:'level',occupation:'occupation',industry:'industry',englishFluency:'english'};
+  for(const [k,suffix]of Object.entries(fields)){
+    const el=page.locator('#f-'+suffix);
+    if(A.sets[k])await el.selectOption(profile[k]);else await el.fill(profile[k]);
+  }
+  await page.locator('#btn-save').click();
+  await page.locator('#appr-note').waitFor({state:'visible'});
+  await panel.goto(base+'/simulation/admin/');
+  await panel.locator('#g-email').fill('admin@admin.com');
+  await panel.locator('#g-pass').fill('test-only-approval');
+  await panel.locator('#g-signin').click();
+  const row=panel.locator('#rostertab tr').filter({hasText:id});
+  await row.getByRole('button',{name:'Approve',exact:true}).click();
+  await page.locator('#cards .sim-card').waitFor({state:'visible'});
+  const [game]=await Promise.all([student.waitForEvent('page'),page.locator('#cards .sim-card').click()]);
+  await game.waitForLoadState();
+  const received=JSON.parse(await game.locator('#profile').textContent());
+  for(const[k,v]of Object.entries(profile))assert.equal(received.profile[k],v,k);
+  await game.locator('#complete').click();
+  await page.waitForFunction(()=>document.querySelector('#cards').textContent.includes('Completed'));
+  await page.reload();
+  await page.waitForFunction(()=>document.querySelector('#cards').textContent.includes('Completed'));
+  await page.locator('#who-chip').click();await page.locator('#wm-logout').click();
+  await page.locator('#btn-go-login').click();
+  await page.locator('#l-email').fill(profile.email);await page.locator('#l-sid').fill('WRONG');
+  await page.locator('#btn-login').click();
+  await page.waitForFunction(()=>document.querySelector('#l-err').textContent.length>0);
+  await page.locator('#l-sid').fill(id);await page.locator('#btn-login').click();
+  await page.waitForFunction(()=>document.querySelector('#cards').textContent.includes('Completed'));
+  const recovered=await page.evaluate(()=>JSON.parse(localStorage.getItem('simp:profile:v1')));
+  for(const[k,v]of Object.entries(profile))assert.equal(recovered[k],v,k);
+  const fresh=await browser.newContext(), returning=await fresh.newPage();
+  await returning.goto(base+'/simulation/');await returning.locator('#btn-go-login').click();
+  await returning.locator('#l-email').fill(profile.email);await returning.locator('#l-sid').fill(id);await returning.locator('#btn-login').click();
+  await returning.waitForFunction(()=>document.querySelector('#cards').textContent.includes('Completed'));
+  assert.deepEqual(errors,[]);
+  console.log('PASS real Chromium + Firebase emulators: full registration, instructor approval, exact 12-field handoff, completion sync, reload, logout, wrong-ID denial, returning login and fresh-device recovery with durable approval');
+}finally{await browser.close();if(server)server.kill();}

@@ -42,7 +42,13 @@ window.SIMP_COMPLETIONS = (function () {
   function studentKey(r) {
     return String((r && r.studentId) || '').trim().toLowerCase();
   }
-  function rowKey(r) {
+  function identityKey(r) {
+    var em = String((r && r.email) || '').trim().toLowerCase();
+    return 'identity:' + JSON.stringify([studentKey(r), em || ('uid:' + ((r && r.uid) || ''))]);
+  }
+  function rowKey(r, groups) {
+    var split = identityKey(r);
+    if (groups && Object.prototype.hasOwnProperty.call(groups, split)) return split;
     return studentKey(r) || ('uid:' + ((r && r.uid) || ''));
   }
   /* Newest first. createdAt/updatedAt are ISO strings, so a plain string
@@ -77,9 +83,18 @@ window.SIMP_COMPLETIONS = (function () {
                recovery replica is keyed by address, so it needs both)
      completed the merged map: what the ✓ / — cell must show. */
   function groupByStudent(rows) {
-    var g = {};
+    var g = Object.create(null), emails = Object.create(null);
+    (rows || []).forEach(function (r) {
+      var id = studentKey(r), em = String((r && r.email) || '').trim().toLowerCase();
+      if (!id || !em) return;
+      if (!emails[id]) emails[id] = new Set();
+      emails[id].add(em);
+    });
     (rows || []).slice().sort(docNewer).forEach(function (r) {
-      var k = rowKey(r);
+      var id = studentKey(r);
+      // An ID typo must never merge two different registrations. When an ID
+      // has conflicting emails, missing-email records are isolated by uid too.
+      var k = id && emails[id] && emails[id].size > 1 ? identityKey(r) : rowKey(r);
       if (!g[k]) g[k] = { key: k, pid: studentKey(r), rows: [], uids: [], refs: [] };
       g[k].rows.push(r);
       if (r && r.uid) {

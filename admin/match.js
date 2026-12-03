@@ -77,76 +77,65 @@ window.SIMP_MATCH = (function () {
                   typos with no address to rescue them);
        links:     [[groupKeyA, groupKeyB]…] — pairs of DIFFERENT roster
                   students ONE record identifies both of (its ID matches one,
-                  its e-mail the other): direct duplicate-registration
-                  evidence, fed to findDuplicateClusters.
+                  its e-mail the other): an identity conflict to review,
+                  fed to findDuplicateClusters without deletion suggestions;
+       ambiguous: { <groupKey>: true } — preserve existing marks for groups
+                  that an ambiguous record could belong to;
+       ambiguousRecords: number of records withheld from automatic matching.
      } */
   function joinRecords(groups, doneById, doneByEmail) {
     groups = groups || {}; doneById = doneById || {}; doneByEmail = doneByEmail || {};
-    var byPid = {}, byEmail = {};
+    var byPid = Object.create(null), byEmail = Object.create(null);
     Object.keys(groups).forEach(function (k) {
       var g = groups[k];
-      if (g.pid) byPid[g.pid] = g;
-      groupEmails(g).forEach(function (em) {
-        (byEmail[em] = byEmail[em] || []).push(g);
-      });
+      if (g.pid) (byPid[g.pid] = byPid[g.pid] || []).push(g);
+      groupEmails(g).forEach(function (em) { (byEmail[em] = byEmail[em] || []).push(g); });
     });
-    /* The group an e-mail identifies for STAMPING: when the address backs
-       several roster students (a duplicate registration) take the most
-       recently active one — the duplicates pop-up resolves the rest. */
-    function emailGroup(em) {
-      var list = em ? byEmail[em] : null;
-      if (!list || !list.length) return null;
-      var best = list[0];
-      for (var i = 1; i < list.length; i++) {
-        if (groupStamp(list[i]) > groupStamp(best)) best = list[i];
-      }
-      return best;
-    }
-    var matched = {}, via = {}, unmatched = [], links = [], linkSeen = {};
-    var idHit = {};   // student IDs pass 1 actually MATCHED (by either route)
+    var matched = {}, via = {}, unmatched = [], links = [], linkSeen = Object.create(null);
+    var idHit = Object.create(null), handled = Object.create(null), ambiguous = Object.create(null), ambiguousRecords = 0;
+    function signature(mark, id, em) { return JSON.stringify([id || '', em || '', mark.ts || 0, mark.session || '']); }
     function stamp(g, mark, how) {
       if (!matched[g.key] || (Number(mark.ts) || 0) > (Number(matched[g.key].ts) || 0)) {
-        matched[g.key] = mark;
-        via[g.key] = how;
+        matched[g.key] = mark; via[g.key] = how;
       }
     }
-    /* Pass 1 — records that carry a student ID. */
+    function refuse(candidates) {
+      ambiguousRecords++;
+      candidates.forEach(function (g) { ambiguous[g.key] = true; });
+      for (var a = 0; a < candidates.length; a++) for (var b = a + 1; b < candidates.length; b++) {
+        if (candidates[a].key === candidates[b].key) continue;
+        var pair = [candidates[a].key, candidates[b].key].sort(), sig = JSON.stringify(pair);
+        if (!linkSeen[sig]) { linkSeen[sig] = true; links.push(pair); }
+      }
+    }
+    function resolve(mark, id, em) {
+      var sig = signature(mark, id, em);
+      if (handled[sig]) return;
+      handled[sig] = true;
+      var ids = byPid[id] || [], emails = byEmail[em] || [], selected = null, how = 'id';
+      if (ids.length && emails.length) {
+        var both = ids.filter(function (g) { return emails.some(function (e) { return e.key === g.key; }); });
+        if (both.length === 1) selected = both[0];
+        else { refuse(ids.concat(emails)); return; }
+      } else if (ids.length === 1) selected = ids[0];
+      else if (ids.length > 1) { refuse(ids); return; }
+      else if (emails.length === 1) { selected = emails[0]; how = 'email'; }
+      else if (emails.length > 1) { refuse(emails); return; }
+      if (!selected) { if (id) unmatched.push(id); return; }
+      stamp(selected, mark, how);
+      if (id) idHit[id] = true;
+    }
     Object.keys(doneById).forEach(function (id) {
       var mark = doneById[id] || {};
-      var gId = byPid[id] || null;
-      var gEm = emailGroup(emailKey(mark.email));
-      if (gId) stamp(gId, mark, 'id');
-      else if (gEm) stamp(gEm, mark, 'email');
-      else { unmatched.push(id); return; }
-      idHit[id] = 1;
-      /* One record answering to TWO different roster students — its ID to
-         one, its e-mail to another — is duplicate-registration evidence,
-         whichever of the two got the mark. */
-      if (gId && gEm && gId.key !== gEm.key) {
-        var sig = [gId.key, gEm.key].sort().join('|');
-        if (!linkSeen[sig]) { linkSeen[sig] = 1; links.push([gId.key, gEm.key]); }
-      }
+      resolve(mark, id, emailKey(mark.email));
     });
-    /* Pass 2 — e-mail-keyed records. Skipped only when pass 1 actually
-       MATCHED the record's ID (a bare doneById-existence test would also
-       swallow the e-mail of an UNMATCHED id: with several records under one
-       typo'd ID, doneById keeps only the newest record's e-mail, and an
-       older record's address — this entry — may be the one the roster
-       knows). The rest (no student ID at all, or an unmatched ID) match by
-       address. */
     Object.keys(doneByEmail).forEach(function (em) {
       var mark = doneByEmail[em] || {};
-      if (mark.id && idHit[mark.id]) return;   // that record's student is already matched
-      var g = emailGroup(emailKey(em));
-      if (g) {
-        stamp(g, mark, 'email');
-        if (mark.id) idHit[mark.id] = 1;
-      }
+      resolve(mark, mark.id || '', emailKey(em));
     });
-    /* An ID rescued by ANY of its records' addresses is no stranger — drop
-       it from the unmatched report. */
-    unmatched = unmatched.filter(function (id) { return !idHit[id]; });
-    return { matched: matched, via: via, unmatched: unmatched, links: links };
+    unmatched = unmatched.filter(function (id, index) { return !idHit[id] && unmatched.indexOf(id) === index; });
+    return { matched: matched, via: via, unmatched: unmatched, links: links,
+             ambiguous: ambiguous, ambiguousRecords: ambiguousRecords };
   }
 
   /* ------------------------------------------------------------------ */
@@ -314,6 +303,10 @@ window.SIMP_MATCH = (function () {
          and decides from scratch; a wrong suggestion here would propose
          unregistering a real student. Missing names stay neutral. */
       var caution = '';
+      if (entries.some(function (e) { return join.ambiguous && join.ambiguous[e.key]; })) {
+        caution = 'These identities conflict or are shared. No completion was assigned from the ambiguous record. Check the original registration before removing anyone.';
+        entries.forEach(function (e) { e.suggest = false; e.why = ''; });
+      }
       for (var a = 0; a < entries.length && !caution; a++) {
         for (var b = a + 1; b < entries.length && !caution; b++) {
           var ta = nameTokens(entries[a].group), tb = nameTokens(entries[b].group);

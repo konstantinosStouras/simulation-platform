@@ -1,6 +1,7 @@
 /* Run with the Firestore emulator only. No production credentials or network. */
 const assert = require('node:assert/strict');
 const { readFileSync } = require('node:fs');
+const { createHash } = require('node:crypto');
 const host = process.env.FIRESTORE_EMULATOR_HOST || '127.0.0.1:8787';
 if (!/^(localhost|127\.0\.0\.1):\d+$/.test(host)) throw Error('This test requires a loopback emulator.');
 const project = 'demo-simulation-approval';
@@ -52,6 +53,37 @@ async function expect(status, ...args) {
   await expect(200, '/simPlatformStudents/student?updateMask.fieldPaths=name', 'PATCH', { fields: fields({ name: 'Updated profile' }) }, student);
   await expect(200, '/simPlatformStudents/student?updateMask.fieldPaths=completed', 'PATCH', { fields: fields({ completed: { search: { ts: '123' } } }) }, student);
   await expect(403, '/simPlatformRecovery/recovery', 'PATCH', { fields: fields({ email: 's@example.test', approved: true }) }, student);
+  const identity = { email: 's@example.test', studentId: '123' };
+  const recoveryPath = '/simPlatformRecovery/' + createHash('sha256').update(identity.email).digest('hex');
+  const recovery = { ...identity, name: 'Private registration', country: 'Ireland' };
+  await expect(200, recoveryPath, 'PATCH', { fields: fields(recovery) }, student);
+  await expect(403, '/simPlatformRecovery/wrong-key', 'PATCH', { fields: fields(recovery) }, student);
+  await expect(403, recoveryPath, 'GET', null, student); // no pair supplied yet
+  await expect(403, recoveryPath, 'GET', null, other);
+  await expect(403, recoveryPath, 'GET', null, null);
+  await expect(403, '/simPlatformRecovery', 'GET', null, student);
+  await expect(403, '/simPlatformRecoveryAccess/student', 'PATCH', { fields: fields(identity) }, other);
+  await expect(200, '/simPlatformRecoveryAccess/student', 'PATCH', { fields: fields({ email: ' S@EXAMPLE.TEST ', studentId: ' 123 ' }) }, student);
+  await expect(200, recoveryPath, 'GET', null, student);
+  await expect(403, '/simPlatformRecoveryAccess/student', 'GET', null, other);
+  await expect(403, '/simPlatformRecoveryAccess', 'GET', null, student);
+  await expect(200, '/simPlatformRecoveryAccess/other', 'PATCH', { fields: fields({ ...identity, studentId: 'wrong' }) }, other);
+  await expect(403, recoveryPath, 'GET', null, other); // email alone is insufficient
+  await expect(200, '/simPlatformStudents/other', 'PATCH', { fields: fields({ uid: 'other', ...identity, studentId: 'wrong' }) }, other);
+  await expect(403, recoveryPath, 'PATCH', { fields: fields({ ...recovery, name: 'Forged' }) }, other);
+  await expect(403, recoveryPath, 'PATCH', { fields: fields({ ...recovery, studentId: 'wrong', name: 'Forged' }) }, other);
+  await expect(403, recoveryPath + '?updateMask.fieldPaths=completed', 'PATCH', { fields: fields({ completed: { search: { ts: 999 } } }) }, other);
+  await expect(403, recoveryPath, 'DELETE', null, other);
+  await expect(200, recoveryPath, 'GET', null, admin);
+  // The intended new-device login works with the same pair; no old uid is required.
+  await expect(200, '/simPlatformRecoveryAccess/other', 'PATCH', { fields: fields(identity) }, other);
+  await expect(200, recoveryPath, 'GET', null, other);
+  // An owner can correct their student ID by supplying the previous pair.
+  await expect(200, '/simPlatformStudents/student?updateMask.fieldPaths=studentId', 'PATCH', { fields: fields({ studentId: 'corrected' }) }, student);
+  await expect(200, recoveryPath, 'PATCH', { fields: fields({ ...recovery, studentId: 'corrected' }) }, student);
+  await expect(403, recoveryPath, 'GET', null, other); // old pair ceases to authorize
+  await expect(200, '/simPlatformRecoveryAccess/student', 'PATCH', { fields: fields({ ...identity, studentId: 'corrected' }) }, student);
+  await expect(200, recoveryPath, 'GET', null, student);
   await expect(200, '/simPlatformApprovals/grant?updateMask.fieldPaths=approved', 'PATCH', { fields: fields({ approved: false }) }, admin);
   const revoked = await expect(200, '/simPlatformApprovals/grant', 'GET', null, other);
   assert.equal(revoked.fields.approved.booleanValue, false);
@@ -62,5 +94,22 @@ async function expect(status, ...args) {
   await expect(200, '/problemSolvingResponses/test-response-1234567890', 'GET', null, null);
   await expect(403, '/problemSolvingResponses/test-response-1234567890', 'PATCH', { fields: fields({ ...response, confidence: 4 }) }, student);
   await expect(403, '/problemSolvingLegacy/test-response-1234567890', 'PATCH', { fields: fields(response) }, student);
-  console.log('PASS: real Firestore rules deny student approval writes, deletion, enumeration and recovery forgery; allow instructor decisions and normal profile/completion updates');
+  const privateProfile = { owner: 'student', profileJson: JSON.stringify({ name: 'Private Test', email: 'private@example.test', studentId: 'private-id' }) };
+  await expect(403, '/problemSolvingProfiles/test-response-1234567890', 'PATCH', { fields: fields(privateProfile) }, other);
+  await expect(200, '/problemSolvingProfiles/test-response-1234567890', 'PATCH', { fields: fields(privateProfile) }, student);
+  await expect(403, '/problemSolvingProfiles/test-response-1234567890', 'GET', null, null);
+  await expect(403, '/problemSolvingProfiles/test-response-1234567890', 'GET', null, other);
+  await expect(403, '/problemSolvingProfiles', 'GET', null, student);
+  await expect(200, '/problemSolvingProfiles/test-response-1234567890', 'GET', null, student);
+  await expect(200, '/problemSolvingProfiles', 'GET', null, admin);
+  await expect(403, '/problemSolvingProfiles/test-response-1234567890', 'PATCH', { fields: fields({ ...privateProfile, profileJson: '{}' }) }, student);
+  await expect(403, '/problemSolvingProfiles/foreign-response-1234567890', 'PATCH', { fields: fields(privateProfile) }, student);
+  const makeWrite=(collection,id,data)=>({update:{name:`projects/${project}/databases/(default)/documents/${collection}/${id}`,fields:fields(data)},currentDocument:{exists:false}});
+  const atomicId='atomic-response-1234567890';
+  await expect(200, ':commit', 'POST', {writes:[makeWrite('problemSolvingResponses',atomicId,response),makeWrite('problemSolvingProfiles',atomicId,privateProfile)]},student);
+  await expect(200, '/problemSolvingProfiles/'+atomicId, 'GET', null, student);
+  const rejectedId='rejected-response-1234567890';
+  await expect(403, ':commit', 'POST', {writes:[makeWrite('problemSolvingResponses',rejectedId,response),makeWrite('problemSolvingProfiles',rejectedId,{...privateProfile,owner:'other'})]},student);
+  await expect(404, '/problemSolvingResponses/'+rejectedId, 'GET', null, null);
+  console.log('PASS: real Firestore rules deny student approval writes, deletion, enumeration, email-only recovery reads, foreign profile/completion writes and forged keys; allow pair-based recovery, identity corrections, instructor decisions and normal updates');
 })().catch(e => { console.error(e); process.exitCode = 1; });

@@ -228,7 +228,7 @@
 <script src="./answers.js"></script>
 <script src="./catalog.js"></script>
 <script src="./approvals.js"></script>
-<script src="./platform.js?v=20261203-recovery"></script>
+<script src="./platform.js?v=20261203-profile"></script>
 <script>
 (function () {
   'use strict';
@@ -671,7 +671,12 @@
         /* Just approved with details missing → ask for them now. */
         if (APPR.ok) maybeRegPrompt();
       });
-    }).catch(function () { APPR.active = false; render(); });
+    }).catch(function () {
+      APPR.active = true; APPR.ok = false;
+      render();
+      $('appr-note').hidden = false;
+      $('appr-note').textContent = 'Could not check your registration and approval. Please reconnect and refresh this page.';
+    });
   }
   $('dm-close').onclick = function () { $('donemodal').hidden = true; };
   $('donemodal').addEventListener('click', function (e) { if (e.target === this) $('dm-close').onclick(); });

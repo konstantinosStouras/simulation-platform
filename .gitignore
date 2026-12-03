@@ -1,3 +1,7 @@
 firebase-debug.log
 firestore-debug.log
 ui-debug.log
+.tools/
+.integration-work/
+.release/
+outputs/
