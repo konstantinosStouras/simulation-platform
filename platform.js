@@ -13,7 +13,7 @@
   /* Defaults MERGED under any override, so a firebase-config.js written
      before a new path existed can never leave it undefined. */
   var PATHS = Object.assign(
-    { config: 'simPlatform/config', students: 'simPlatformStudents', recovery: 'simPlatformRecovery', recoveryAccess: 'simPlatformRecoveryAccess', approvals: 'simPlatformApprovals', identities: 'simPlatformStudentIdentities', sessions: 'simPlatformStudentSessions' },
+    { config: 'simPlatform/config', students: 'simPlatformStudents', recovery: 'simPlatformRecovery', recoveryAccess: 'simPlatformRecoveryAccess', approvals: 'simPlatformApprovals', identities: 'simPlatformStudentIdentities', sessions: 'simPlatformStudentSessions', deletedStudents: 'simPlatformDeletedStudents', retiredStudents: 'simPlatformRetiredStudents' },
     window.SIMP_PATHS || {});
   var Approval = window.SIMP_APPROVALS;
 
@@ -592,9 +592,10 @@
                   var ref = D.doc(fs, PATHS.students + '/' + id);
                   return tx.get(ref).then(function (snap) {
                     if (!snap.exists() && bound && options.restore) throw new Error('Registration was removed by the instructor.');
-                    if (!snap.exists() && bound && id !== u.uid) {
-                      // Explicit registration after instructor deletion starts a new record.
-                      id = u.uid; ref = D.doc(fs, PATHS.students + '/' + id);
+                    if (!snap.exists() && bound) {
+                      // Never reuse a deleted record ID: other sessions may still
+                      // point at it. Re-registration gets its own lifetime.
+                      id = u.uid + '_' + crypto.randomUUID(); ref = D.doc(fs, PATHS.students + '/' + id);
                     }
                     var existing = snap.exists() ? snap.data() : null;
                     var saved = existing && restoreExisting ? existing : Object.assign({}, existing || {}, doc, { uid: id });
@@ -660,27 +661,76 @@
         deleteStudents: function (uids) {
           // This Firebase app owns only platform registrations. Never call a
           // simulation adapter here: historical game records belong to the game.
-          return Promise.all((uids || []).map(function (uid) {
+          if (!Array.isArray(uids) || uids.some(function (uid) {
+            return typeof uid !== 'string' || !uid || uid.indexOf('/') >= 0;
+          })) return Promise.reject(new Error('Invalid registration selection. Refresh the roster.'));
+          uids = Array.from(new Set(uids));
+          return Promise.all(uids.map(function (uid) {
             var ref = D.doc(fs, PATHS.students + '/' + uid);
-            return D.getDoc(ref).then(function (snap) {
-              var data = snap.exists() ? snap.data() : {};
-              var identities = Approval.identities(data);
-              return Promise.all(identities.map(function (identity) {
-                return Promise.all([emailKeyOf(identity.email), approvalRef(identity), identityRef(identity)]);
-              })).then(function (keys) {
-                var batch = D.writeBatch(fs);
-                batch.delete(ref);
-                batch.delete(D.doc(fs, PATHS.recoveryAccess + '/' + uid));
-                // Retain a revocation so a new login or repeated migration cannot revive access.
-                keys.forEach(function (key, i) {
-                  batch.delete(D.doc(fs, PATHS.recovery + '/' + key[0]));
-                  batch.delete(key[2]);
-                  setApproval(batch, key[1], identities[i], false);
+            var archiveRef = D.doc(fs, PATHS.deletedStudents + '/' + uid + '-' + crypto.randomUUID());
+            return D.runTransaction(fs, function (tx) {
+              return tx.get(ref).then(function (snap) {
+                var data = snap.exists() ? snap.data() : {};
+                var identities = Approval.identities(data);
+                return Promise.all(identities.map(function (identity) {
+                  return Promise.all([emailKeyOf(identity.email), approvalRef(identity), identityRef(identity)]);
+                })).then(function (keys) {
+                  return Promise.all(keys.map(function (key) {
+                    return Promise.all([tx.get(D.doc(fs, PATHS.recovery + '/' + key[0])), tx.get(key[1]), tx.get(key[2])]);
+                  })).then(function (copies) {
+                    var records = copies.map(function (copy, i) {
+                      var ownRecovery = copy[0].exists() && Approval.identity(copy[0].data()) === Approval.identity(identities[i]);
+                      return { identity: identities[i], recovery: ownRecovery ? copy[0].data() : null,
+                        approval: copy[1].exists() ? copy[1].data() : null,
+                        index: copy[2].exists() ? copy[2].data() : null };
+                    });
+                    // Copy the exact registration before removing it. Both
+                    // writes commit together: an unavailable backup aborts
+                    // removal. Older games may not hold all of these fields.
+                    if (snap.exists()) tx.set(archiveRef, {
+                      schemaVersion: 1,
+                      registration: data,
+                      recovery: records[0] ? records[0].recovery : null,
+                      approval: records[0] ? records[0].approval : null,
+                      identities: records,
+                      removedAt: D.serverTimestamp(),
+                      removedBy: auth.currentUser && auth.currentUser.uid || null
+                    });
+                    tx.delete(ref);
+                    tx.delete(D.doc(fs, PATHS.recoveryAccess + '/' + uid));
+                    if (snap.exists()) tx.set(D.doc(fs, PATHS.retiredStudents + '/' + uid), { retired: true });
+                    // Recovery is keyed by email, not student ID. A conflicting
+                    // registration may own it; never erase that student's copy.
+                    records.forEach(function (record, i) {
+                      // A concurrent profile correction may have assigned this
+                      // identity elsewhere; preserve that student's route/grant.
+                      if (!record.index || record.index.recordId === uid) {
+                        if (record.recovery) tx.delete(D.doc(fs, PATHS.recovery + '/' + keys[i][0]));
+                        if (record.index) tx.delete(keys[i][2]);
+                        setApproval(tx, keys[i][1], identities[i], false);
+                      }
+                    });
+                  });
                 });
-                return batch.commit();
               });
+            }).then(function () { return { uid: uid }; }, function (error) {
+              return { uid: uid, error: error };
             });
-          }));
+          })).then(function (results) {
+            // Wait for EVERY transaction before reporting partial failure.
+            // Otherwise a late success could remove a row after the UI retries.
+            var deletedUids = results.filter(function (r) { return !r.error; }).map(function (r) { return r.uid; });
+            var failed = results.filter(function (r) { return r.error; });
+            if (failed.length) {
+              var error = new Error(deletedUids.length + ' registration(s) removed; ' + failed.length +
+                ' could not be removed. Remaining registrations are still listed. ' +
+                (failed[0].error.message || String(failed[0].error)));
+              error.deletedUids = deletedUids;
+              error.failedUids = failed.map(function (r) { return r.uid; });
+              throw error;
+            }
+            return { deletedUids: deletedUids };
+          });
         },
         /* Mirror the student's play-once completion markers onto their own
            roster doc ({completed: {simKey: {ts, session}}}), so the admin
@@ -772,15 +822,30 @@
             var r = duplicates[0];
             // E-mail recovery cannot disambiguate different student IDs.
             if (duplicates.some(function (other) { return C.rowKey(other, groups) !== C.rowKey(r, groups); })) return false;
-            var completed = groups[C.rowKey(r, groups)].completed;
             return emailKeyOf(r.email).then(function (key) {
               var ref = D.doc(fs, PATHS.recovery + '/' + key);
               return D.runTransaction(fs, function (tx) {
-                return tx.get(ref).then(function (snap) {
+                // This job may run well after the roster snapshot was taken.
+                // Read its sources in the same transaction so deleting a row
+                // cannot race a background job that recreates its recovery.
+                var sourceRefs = duplicates.filter(function (row) { return !!row.uid; }).map(function (row) {
+                  return D.doc(fs, PATHS.students + '/' + row.uid);
+                });
+                return Promise.all([tx.get(ref)].concat(sourceRefs.map(function (source) { return tx.get(source); }))).then(function (snaps) {
+                  var snap = snaps[0], email = String(r.email || '').trim().toLowerCase();
+                  var sources = snaps.slice(1).filter(function (source) { return source.exists(); }).flatMap(function (source) {
+                    var row = source.data();
+                    return Approval.identities(row).filter(function (identity) { return identity.email === email; })
+                      .map(function (identity) { return Object.assign({}, row, identity); });
+                  }).sort(C.docNewer);
+                  if (!sources.length) return false;
+                  var liveGroups = C.groupByStudent(sources), currentRow = sources[0];
+                  if (sources.some(function (row) { return C.rowKey(row, liveGroups) !== C.rowKey(currentRow, liveGroups); })) return false;
+                  var completed = liveGroups[C.rowKey(currentRow, liveGroups)].completed;
                   var current = snap.exists() ? snap.data() : {}, patch = {};
-                  if (current.studentId && C.studentKey(current) !== C.studentKey(r)) return false;
+                  if (current.studentId && C.studentKey(current) !== C.studentKey(currentRow)) return false;
                   fields.forEach(function (k) {
-                    if ((current[k] == null || current[k] === '') && r[k] != null && r[k] !== '') patch[k] = r[k];
+                    if ((current[k] == null || current[k] === '') && currentRow[k] != null && currentRow[k] !== '') patch[k] = currentRow[k];
                   });
                   if (!snap.exists()) {
                     if (Object.keys(completed).length) patch.completed = completed;

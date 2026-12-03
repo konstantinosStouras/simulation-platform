@@ -70,9 +70,10 @@ const clone = value => JSON.parse(JSON.stringify(value));
   // Without an explicit correction history it cannot inherit another person's play.
   const alternate = { ...newest, uid: 'alternate', email: 'previous@example.test' };
   const aliases = await harness();
+  for (const row of [old, recent, newest, alternate]) aliases.docs.set('simPlatformStudents/' + row.uid, clone(row));
   await aliases.F.backfillRecovery([old, recent, newest, alternate]);
   assert.equal(aliases.docs.get(recoveryKey(alternate.email)).completed, undefined);
   assert.equal(aliases.docs.get(recoveryKey(alternate.email)).email, alternate.email);
-  assert.ok(h.writes.every(p => /^simPlatform(Students|Approvals|Recovery|RecoveryAccess|StudentIdentities|StudentSessions)\//.test(p)), 'no simulation database writes');
+  assert.ok(h.writes.every(p => /^simPlatform(Students|Approvals|Recovery|RecoveryAccess|StudentIdentities|StudentSessions|DeletedStudents|RetiredStudents)\//.test(p)), 'no simulation database writes');
   console.log('PASS: duplicate completion merge, repeated approved logins, manual marks, revocations, stale backfills and identity isolation');
 })().catch(e => { console.error(e); process.exitCode = 1; });

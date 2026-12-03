@@ -349,6 +349,21 @@
 
   /* ---------- roster (Firebase mode; auto-loaded + live) ---------- */
   var roster = [];
+  // Apply confirmed removals even when the live connection is unavailable.
+  // A bulk request can partially fail; never hide a row whose delete failed.
+  function deleteRegistrations(uids) {
+    function removeConfirmed(deleted) {
+      var gone = new Set(deleted || []);
+      renderRoster((lastRows || []).filter(function (row) { return !gone.has(row.uid); }));
+    }
+    return P.firebase().then(function (F) { return F.deleteStudents(uids); }).then(function (result) {
+      removeConfirmed(result && result.deletedUids || uids);
+      return result;
+    }, function (error) {
+      removeConfirmed(error.deletedUids);
+      throw error;
+    });
+  }
   var lastRows = null;                      // latest snapshot rows, for filter/config re-renders
   /* Column filters: click the Approved / a simulation column header to cycle
      all → only-yes(✓) → only-no(—). Per the owner: track which students
@@ -591,13 +606,9 @@
       del.textContent = 'Delete';
       del.onclick = function () {
         var who = (r.name || r.email || r.studentId || 'this student');
-        if (!window.confirm('Delete the registration of ' + who + ' from the platform and its recovery data? Existing simulation records and results will not be changed. This cannot be undone.')) return;
+        if (!window.confirm('Remove ' + who + ' from the active platform roster and revoke their platform access?\n\nExisting simulation profiles, answers and results will not be changed. A private safety copy of the platform registration is saved first. Restoring it requires administrator support.')) return;
         del.disabled = true; del.textContent = 'Deleting…';
-        P.firebase().then(function (F) {
-          return F.deleteStudents(uidsOf(r));
-        }).then(function () {
-          tr.remove();   // instant; the snapshot re-render follows
-        }, function (e) {
+        deleteRegistrations(uidsOf(r)).catch(function (e) {
           del.disabled = false; del.textContent = 'Delete';
           $('roster-count').textContent = 'Delete failed: ' +
             ((e && e.code && e.code.indexOf('permission-denied') >= 0)
@@ -685,7 +696,7 @@
 
     /* Delete all (owner request): the row Delete button applied to every row
        SHOWN — the end-of-term clean-out, so the column filters scope it too.
-       It is irreversible and it locks those students out (their browser will
+       It locks those students out (their browser will
        not re-create a roster doc it believes it already synced, and the
        student page shows no cards without one), so it asks TWICE: a confirm
        naming the count and scope, then the word DELETE typed back. */
@@ -694,16 +705,16 @@
       if (!btn) return;
       btn.hidden = roster.length === 0;
       var scope = filtered ? ' shown (column filters are on)' : '';
-      btn.disabled = visible.length === 0;
-      btn.textContent = 'Delete all students' + (visible.length ? ' (' + visible.length + ')' : '');
+      btn.disabled = profileUpdateBusy || visible.length === 0;
+      btn.textContent = (filtered ? 'Delete shown students' : 'Delete all students') + (visible.length ? ' (' + visible.length + ')' : '');
       btn.title = 'Delete the ' + visible.length + ' registration(s)' + scope +
-        ' — permanently. They lose access until they register again; use the row Delete for single rows.';
+        '. Simulation profiles and results stay unchanged; a private registration backup is kept. Use the row Delete for single rows.';
       btn.onclick = function () {
-        if (!visible.length) return;
+        if (profileUpdateBusy || !visible.length) return;
         if (!window.confirm('Delete ALL ' + visible.length + ' student registration(s)' + scope +
-              ' from the roster?\n\nThis cannot be undone. Those students see no simulations until they ' +
-              'register again, and their answers-per-simulation record here goes with them ' +
-              '(each simulation keeps its own data).')) return;
+              ' from the active roster?\n\nTheir platform access is revoked. They must register again and be approved to return. ' +
+              'Existing simulation profiles, answers and results stay unchanged. ' +
+              'A private safety copy of each platform registration is saved first; restoring it requires administrator support.')) return;
         var typed = window.prompt('Type DELETE to confirm removing ' + visible.length +
           ' student registration(s)' + scope + '.');
         if (!typed || typed.trim().toUpperCase() !== 'DELETE') {
@@ -712,17 +723,11 @@
         }
         btn.disabled = true;
         btn.textContent = 'Deleting…';
-        var uids = [], gone = {};
+        var uids = [];
         visible.forEach(function (r) {
-          uidsOf(r).forEach(function (u) { uids.push(u); gone[u] = 1; });
+          uidsOf(r).forEach(function (u) { uids.push(u); });
         });
-        P.firebase().then(function (F) {
-          return F.deleteStudents(uids);
-        }).then(function () {
-          /* Drop them locally too — the live snapshot normally does it, but a
-             dead streaming channel would leave the wiped rows on screen. */
-          var left = (lastRows || []).filter(function (r) { return !gone[r.uid]; });
-          renderRoster(left);
+        deleteRegistrations(uids).then(function () {
           $('roster-count').textContent = 'Deleted ' + uids.length + ' registration(s). ' +
             $('roster-count').textContent;
         }, function (e) {
@@ -1310,20 +1315,15 @@
         return (head.name || head.email || head.studentId || head.uid || '(unknown)');
       });
       if (!window.confirm('Delete ' + chosen.length + ' duplicate registration(s)?\n\n• ' + who.join('\n• ') +
-            '\n\nThis cannot be undone (same as the row Delete button); the kept profiles stay.')) return;
+            '\n\nThe kept profiles stay. Existing simulation profiles and results are unchanged. ' +
+            'A private safety copy is saved before removal; restoring it requires administrator support.')) return;
       del.disabled = true;
       del.textContent = 'Deleting…';
-      var uids = [], gone = {};
+      var uids = [];
       chosen.forEach(function (p) {
-        (p.entry.group.uids || []).forEach(function (u) { uids.push(u); gone[u] = 1; });
+        (p.entry.group.uids || []).forEach(function (u) { uids.push(u); });
       });
-      P.firebase().then(function (F) {
-        return F.deleteStudents(uids);
-      }).then(function () {
-        /* Drop them locally too — the live snapshot normally does it, but a
-           dead streaming channel would leave the deleted rows on screen. */
-        var left = (lastRows || []).filter(function (r) { return !gone[r.uid]; });
-        renderRoster(left);
+      deleteRegistrations(uids).then(function () {
         $('verify-note').textContent = 'Removed ' + chosen.length + ' duplicate registration(s). ' +
           ($('verify-note').textContent || '');
         dupeDialogClosed(ov);

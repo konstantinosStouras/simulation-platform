@@ -136,5 +136,22 @@ async function expect(status, ...args) {
   await expect(200, '/simPlatformStudentArchive/test/records/old', 'PATCH', { fields: fields({ original: 'private original record' }) }, 'owner');
   await expect(403, '/simPlatformStudentArchive/test/records/old', 'GET', null, nextBrowser);
   await expect(200, '/simPlatformStudentArchive/test/records/old', 'GET', null, admin);
+  // Retiring a canonical record must not let an old session read its replacement.
+  await expect(200, '/simPlatformStudents/first-browser', 'DELETE', null, admin);
+  await expect(200, '/simPlatformStudentIdentities/' + indexKey, 'DELETE', null, admin);
+  await expect(200, '/simPlatformRetiredStudents/first-browser', 'PATCH', { fields: fields({ retired: true }) }, admin);
+  await expect(403, '/simPlatformRetiredStudents/first-browser', 'DELETE', null, firstBrowser);
+  await expect(403, '/simPlatformRetiredStudents/first-browser', 'PATCH', { fields: fields({ retired: false }) }, admin);
+  await expect(403, '/simPlatformStudents/first-browser', 'PATCH', { fields: fields({ ...stableIdentity, uid: 'first-browser' }) }, firstBrowser);
+  const replacementId = 'first-browser_11111111-1111-4111-8111-111111111111';
+  await expect(200, '/simPlatformRecoveryAccess/first-browser', 'PATCH', { fields: fields(stableIdentity) }, firstBrowser);
+  await expect(200, ':commit', 'POST', { writes: [
+    makeWrite('simPlatformStudents', replacementId, { ...stableIdentity, uid: replacementId }),
+    makeWrite('simPlatformStudentIdentities', indexKey, { ...stableIdentity, recordId: replacementId }),
+    { update: { name: `projects/${project}/databases/(default)/documents/simPlatformStudentSessions/first-browser`, fields: fields({ recordId: replacementId }) } }
+  ] }, firstBrowser);
+  await expect(403, '/simPlatformStudents/' + replacementId, 'GET', null, nextBrowser);
+  await expect(403, '/simPlatformStudents/' + replacementId + '?updateMask.fieldPaths=completed', 'PATCH', { fields: fields({ completed: { search: { ts: 999 } } }) }, nextBrowser);
+  await expect(403, '/simPlatformStudents/next-browser', 'PATCH', { fields: fields({ uid: 'next-browser', email: 'new@example.test', studentId: 'NEW' }) }, nextBrowser);
   console.log('PASS: real Firestore rules deny student approval writes, deletion, enumeration, email-only recovery reads, foreign profile/completion writes and forged keys; allow pair-based recovery, identity corrections, instructor decisions and normal updates');
 })().catch(e => { console.error(e); process.exitCode = 1; });

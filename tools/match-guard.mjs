@@ -320,7 +320,7 @@ ok(/dupeQueue/.test(adminSrc),
    'a second simulation’s duplicates are QUEUED behind an open dialog, never replacing it mid-decision');
 ok(!/style\.cssText = '[^']*inset:/.test(adminSrc),
    'the overlay uses long-hand offsets, not the inset shorthand (browser-compat rule)');
-ok(/deleteStudents/.test(adminSrc.slice(adminSrc.indexOf('function showDuplicatesDialog'),
+ok(/deleteRegistrations/.test(adminSrc.slice(adminSrc.indexOf('function showDuplicatesDialog'),
                                         adminSrc.indexOf('function maybeAutoVerify'))),
    'the dialog deletes through the same admin delete as the row button');
 ok(/doneByEmail/.test(verifySrc), 'the adapters report the e-mail identity map');

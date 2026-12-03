@@ -60,7 +60,7 @@ vm.runInContext(source,context);
  await assert.rejects(()=>F.profileForLaunch(),/approved/);
  await assert.rejects(()=>F.saveCompleted({game:{ts:999}}),/not-found/);
  assert.equal(docs.has('simPlatformStudents/u1'),false);
- assert.ok(writes.every(p=>/^simPlatform(Students|Recovery|RecoveryAccess|Approvals|StudentIdentities|StudentSessions)\//.test(p)));
+ assert.ok(writes.every(p=>/^simPlatform(Students|Recovery|RecoveryAccess|Approvals|StudentIdentities|StudentSessions|DeletedStudents|RetiredStudents)\//.test(p)));
  console.log('PASS: edit, recovery migration, fresh launch, immutable handoff, isolated deletion, and no completion resurrection');
 })().catch(e=>{console.error(e);process.exitCode=1;});
 

@@ -187,9 +187,13 @@
         student shown in one click — with a column filter on they act only on the rows displayed (so you can,
         say, filter to the students who have answered a simulation and approve just those).
         <strong>Update data for all users</strong> copies saved profile changes into completed connected simulations for the same selected rows. It preserves answers, scores and gameplay.
-        <strong>Delete all</strong> is the same scope for the row Delete button — it wipes the registrations
-        shown, cannot be undone (ask for it twice), and leaves the students locked out until they register
-        again, so it is meant for clearing a class between terms, not for mid-class housekeeping.</p>
+        <strong>Delete all students</strong> removes every listed student; with column filters on,
+        <strong>Delete shown students</strong> removes only the displayed rows. Use a row's <strong>Delete</strong>
+        button for one student. Removal revokes platform access; returning students must register again and be approved.
+        <strong>Existing simulation profiles, answers, scores and results are preserved.</strong>
+        A private, administrator-only safety copy of the platform registration and its completion history is saved
+        before removal, including details older simulations may never have received. If that backup cannot be saved,
+        the registration is not removed. Restoring a safety copy requires administrator support.</p>
         <div class="actions" style="margin-top:0">
           <button id="btn-csv" class="btn ghost" hidden>Export CSV</button>
           <button id="btn-approve-all" class="btn ghost" hidden>✓ Approve all</button>
@@ -233,6 +237,6 @@
 <!-- Per-simulation completion readers for the roster's Verify buttons. -->
 <script src="./verify.js?v=20261203-integrations"></script>
 <script src="./profile-update.js?v=20261203-integrations"></script>
-<script src="./admin.js?v=20261203-integrations"></script>
+<script src="./admin.js?v=20261203-consolidation"></script>
 </body>
 </html>

@@ -16,6 +16,8 @@ jobs:
           node tools/consolidation-guard.cjs
           node tools/recovery-guard.cjs
           node tools/profile-isolation-guard.cjs
+          node tools/deletion-guard.cjs
+          node tools/deletion-ui-guard.cjs
           node tools/completion-guard.mjs
           node tools/profile-update-guard.cjs
           node tools/bulk-profile-update-guard.cjs

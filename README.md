@@ -58,6 +58,18 @@ When one student ID appears with conflicting nonempty emails, the registrations 
 
 Normal profile editing affects the platform and future launch snapshots. Deleting a platform registration preserves existing simulation records. **Update data**, or **Update data for all users**, is the explicit action that copies corrected profile fields into safely matched completed records in the four simulations with update adapters. It preserves gameplay, scores, surveys, and completion timestamps. Conflicting matches are skipped and reported. Historical identity metadata supports matching corrected IDs/emails.
 
+### Clearing the student roster safely
+
+Use a row's **Delete** button for one student, or **Delete all students** for the whole roster. With column filters active, the bulk action is labelled **Delete shown students** and applies only to those rows. Bulk removal requires a confirmation and typing `DELETE`. Repeated login records grouped under the selected identity are included.
+
+Removal affects only platform registrations, matching recovery records and platform approval. Existing simulation profiles, answers, scores, surveys and other gameplay remain unchanged, including Problem Solving records stored in the same Firebase project. It does not call the simulation update or deletion adapters. Removed students must register again and obtain approval before launching from the platform.
+
+Before removing each registration, the same Firestore transaction saves the exact source registration, its matching recovery copy and original approval in `simPlatformDeletedStudents/{uniqueId}`, with removal time and administrator UID. These safety copies include all stored fields and completion history, even for inactive simulations. Only the administrator can read or create them; client updates and deletion are denied. A failed archive write prevents removal of that registration. Restoration is a maintenance operation; there is no restore button in the roster. A retry of an already removed registration does not replace its original backup.
+
+This safety copy matters for older data: preserving simulation records cannot add demographics that those simulations never received. The existing CSV export is useful for review but is not a full backup of duplicate registrations or completion metadata. The private safety copy retains that source material. A shared email with a different student ID does not authorize removal of the other identity's recovery record.
+
+Large removals commit per registration, so a connection or permission failure can leave some rows in place. The panel waits for all attempts, removes only confirmed successes, and reports the failed count. Remaining rows can be retried. Deploy the archive Firestore rules **before** publishing this client; if they are missing, deletion fails safely without removing the registration.
+
 ## Files
 
 | File | Purpose |
@@ -99,7 +111,9 @@ Deploy the current rules and client before running `node tools/consolidate-stude
 
 Apply a reviewed plan with `--apply --backup <new-private-file-outside-repository>`. Every original roster document is saved in that backup and under the instructor-only `simPlatformStudentArchive/<run>/records` collection. The canonical record keeps the earliest registration date, current merged completion decisions, all historical completion entries with their source UIDs, and every original login UID. Approval and recovery documents are preserved. No simulation database is written.
 
-The migration installs complete canonical records and login routes before conditionally removing duplicates. Version checks stop it if live source data changes. Keep both the backup and its `.result.json` verification snapshot for a reviewed rollback; never restore over newer student activity without reconciling those changes. Already-open legacy platform pages should be refreshed after rollout.
+The migration installs complete canonical records and login routes before conditionally removing duplicates. Version checks stop it if live source data changes. Keep both the backup and its `.result.json` verification snapshot for a reviewed rollback; never restore over newer student activity without reconciling those changes. Already-open legacy platform pages should be refreshed after rollout. Removed record IDs are retired permanently; explicit re-registration receives a fresh ID so old session links cannot expose a replacement profile.
+
+Run `node tools/consolidation-audit.cjs --snapshot <private-snapshot> --aliases <reviewed-aliases> --projected` to rehearse every saved login and completion offline. Omit `--projected` to audit the migration’s `.result.json` snapshot.
 
 ## Validation
 
@@ -110,6 +124,8 @@ node tools/approval-guard.cjs
 node tools/consolidation-guard.cjs
 node tools/recovery-guard.cjs
 node tools/profile-isolation-guard.cjs
+node tools/deletion-guard.cjs
+node tools/deletion-ui-guard.cjs
 node tools/completion-guard.mjs
 node tools/match-guard.mjs
 node tools/identity-collision-guard.cjs
@@ -122,6 +138,8 @@ node tools/integration-guard.cjs
 ```
 
 Run `tools/approval-rules-guard.cjs` against a loopback Firestore emulator using project `demo-simulation-approval`. It checks actual backend enforcement, including profile recovery, approval ownership, and Problem Solving’s private profile isolation. The script refuses a non-loopback emulator host and does not use production credentials.
+
+`node tools/deletion-rules-guard.cjs` uses its own `demo-simulation-deletion` emulator project to verify private immutable archives, atomic backup/removal, rollback on archive failure and preservation of colocated simulation profiles/results. It never writes production data.
 
 `tools/approval-browser-server.cjs` provides an emulator-only synthetic instructor/student fixture. `tools/platform-browser-guard.mjs` exercises the browser workflow. Synthetic tests must remain separate from real classroom/research data.
 

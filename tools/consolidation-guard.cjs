@@ -75,6 +75,41 @@ function seeded() {
   await moving.settle(); movingDocs.set('simPlatformStudentSessions/old', { recordId: 'current' }); moving.notify(); await moving.settle();
   movingDocs.delete('simPlatformStudents/old'); moving.notify(); await moving.settle();
   assert.deepEqual(events.at(-1), { approved: true, exists: true }); stop();
-  assert.ok(h.writes.every(path => /^simPlatform(Students|Approvals|Recovery|RecoveryAccess|StudentIdentities|StudentSessions)\//.test(path)));
+  // Deletion retires the canonical lifetime. A replacement must never become
+  // visible through any of the original login links.
+  const removed = await harness({ docs: seeded(), uid: 'current' });
+  await removed.F.deleteStudents(['current']);
+  assert.equal(removed.docs.get('simPlatformRetiredStudents/current').retired, true);
+  for (const identity of [p, alias]) {
+    assert.equal(removed.docs.has('simPlatformStudentIdentities/' + indexKey(identity)), false);
+    assert.equal(removed.docs.has('simPlatformRecovery/' + hash(identity.email)), false);
+    assert.equal(removed.docs.get('simPlatformApprovals/' + hash(A.identity(identity))).approved, false);
+  }
+  const archived = [...removed.docs].find(([key]) => key.startsWith('simPlatformDeletedStudents/'))[1];
+  assert.deepEqual(archived.registration, g.canonical);
+  assert.equal(archived.identities.length, 2);
+  const replacement = await removed.F.saveStudent({ ...p, studentId: 'NEW', email: 'new@example.test' });
+  assert.notEqual(replacement.uid, 'current');
+  await removed.F.approveStudents([replacement.uid], true);
+  for (const uid of ['old', 'alternate']) {
+    const stale = await harness({ docs: removed.docs, uid });
+    await assert.rejects(() => stale.F.profileForLaunch(), /approved|removed|registration/i);
+    await assert.rejects(() => stale.F.saveCompleted({ search: { ts: 99 } }), /not-found/);
+  }
+  const aliasBackfill = await harness({ docs: seeded() });
+  aliasBackfill.docs.delete('simPlatformRecovery/' + hash(alias.email));
+  await aliasBackfill.F.backfillRecovery([g.canonical]);
+  assert.equal(aliasBackfill.docs.get('simPlatformRecovery/' + hash(alias.email)).completed.search.ts, 3);
+  await aliasBackfill.F.deleteStudents(['current']);
+  assert.equal(await aliasBackfill.F.backfillRecovery([g.canonical]), 0, 'stale canonical alias cannot recreate recovery');
+  const reassigned = await harness({ docs: seeded() });
+  const routeKey = 'simPlatformStudentIdentities/' + indexKey(alias);
+  reassigned.docs.set(routeKey, { ...alias, recordId: 'retained' });
+  const retainedRecovery = clone(reassigned.docs.get('simPlatformRecovery/' + hash(alias.email)));
+  await reassigned.F.deleteStudents(['current']);
+  assert.deepEqual(reassigned.docs.get('simPlatformRecovery/' + hash(alias.email)), retainedRecovery);
+  assert.equal(reassigned.docs.get(routeKey).recordId, 'retained');
+  assert.equal(reassigned.docs.get('simPlatformApprovals/' + hash(A.identity(alias))).approved, true);
+  assert.ok(h.writes.every(path => /^simPlatform(Students|Approvals|Recovery|RecoveryAccess|StudentIdentities|StudentSessions|DeletedStudents|RetiredStudents)\//.test(path)));
   console.log('PASS: reversible merge plan, completion history, alias review, old sessions, live redirects, new logins, no recreated duplicates and preserved approvals');
 })().catch(error => { console.error(error); process.exitCode = 1; });

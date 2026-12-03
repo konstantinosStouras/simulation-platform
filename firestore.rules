@@ -33,8 +33,13 @@ service cloud.firestore {
         : request.auth.uid;
     }
 
+    function ownCandidateId(id) {
+      return request.auth != null && (request.auth.uid == id
+        || id.matches(request.auth.uid + '_[0-9a-f-]{36}'));
+    }
+
     function ownsStudent(id) {
-      return request.auth != null && (request.auth.uid == id || ownRecordId() == id);
+      return request.auth != null && (ownCandidateId(id) || ownRecordId() == id);
     }
 
     function identityKey(data) {
@@ -48,7 +53,11 @@ service cloud.firestore {
 
     function mayCreateStudent(id, data) {
       let key = identityKey(data);
-      return (!exists(/databases/$(database)/documents/simPlatformStudentIdentities/$(key))
+      return !exists(/databases/$(database)/documents/simPlatformRetiredStudents/$(id))
+        && (id == request.auth.uid
+          ? ownRecordId() == id
+          : getAfter(/databases/$(database)/documents/simPlatformStudentSessions/$(request.auth.uid)).data.recordId == id)
+        && (!exists(/databases/$(database)/documents/simPlatformStudentIdentities/$(key))
           || (identityEntry(data).recordId == id && !identityEntry(data).get('disabled', false)))
         && (ownRecordId() == id
           || !exists(/databases/$(database)/documents/simPlatformStudents/$(ownRecordId())));
@@ -71,7 +80,7 @@ service cloud.firestore {
       // mirrored from the student's own browser) — the student MAY write it
       // (it only ever marks them as done; it grants nothing).
       allow create: if request.auth != null
-        && request.auth.uid == uid
+        && ownCandidateId(uid)
         && mayCreateStudent(uid, request.resource.data)
         && request.resource.data.keys().hasOnly([
              'uid', 'name', 'email', 'studentId', 'age', 'gender',
@@ -128,6 +137,21 @@ service cloud.firestore {
     match /simPlatformStudentArchive/{run}/records/{uid} {
       allow read: if isAdmin();
       allow write: if false;
+    }
+
+    // Safety copies made atomically with roster removal. They are private to
+    // the instructor and append-only through the client, not active students.
+    match /simPlatformDeletedStudents/{id} {
+      allow read, create: if isAdmin();
+      allow update, delete: if false;
+    }
+
+    // Tombstones stop old browser code from reusing a removed record ID and
+    // exposing a replacement registration through an old session link.
+    match /simPlatformRetiredStudents/{uid} {
+      allow read: if isAdmin() || ownCandidateId(uid);
+      allow create, update: if isAdmin() && request.resource.data == {'retired': true};
+      allow delete: if false;
     }
 
     // Existing production rules for Problem Solving. This simulation shares
