@@ -35,6 +35,38 @@ plain `.wrap`.
 
 ## Files
 
+**Approval persists across logins (December 2026).** The instructor's decision
+is stored in `simPlatformApprovals/{sha256(JSON.stringify([email, studentId]))}`,
+with both identity fields trimmed and lower-cased. Anonymous auth UIDs still
+own browser registrations, but a new UID no longer loses the student's
+approval. The student page, launch check and admin roster read the same durable
+decision. Profile/recovery/completion sync never writes it. Explicit revocation
+and registration deletion leave an authoritative `approved: false` decision;
+an instructor's profile correction moves the decision to the corrected identity
+without overriding an existing target revocation. Students cannot write this
+collection or list its contents. The old roster `approved` field is only a
+compatibility mirror for pages opened before this update.
+
+Rollout order for an existing installation:
+
+1. Deploy rules: `firebase deploy --only firestore:rules --project simulation-platform-233cf`.
+   `tools/check-project.mjs` refuses another target project.
+2. Preview `node tools/migrate-approvals.cjs --project simulation-platform-233cf`.
+   Add `--apply --backup <private-file-outside-repository>` to migrate. This
+   transaction creates only missing decisions, refuses conflicting legacy
+   approvals, and never modifies registrations, recovery or simulation data.
+   Re-running it preserves existing decisions, including revocations.
+3. Publish this app, then reload any already-open admin/student pages. The
+   website's **Publish independent projects** workflow publishes the source
+   repository's `main` branch at the existing `/simulation/` address.
+
+Regression checks: `node tools/approval-guard.cjs` and
+`node tools/profile-isolation-guard.cjs`. For actual Firestore rules, run
+`firebase emulators:exec --only firestore --project demo-simulation-approval "node tools/approval-rules-guard.cjs"`.
+For browser testing, start Auth and Firestore emulators for that demo project,
+then run `node tools/approval-browser-server.cjs`; its console/source lists the
+local fixture login. It uses synthetic data and cannot connect to production.
+
 **PortfolioFit verification with anonymous completions:** when a session skips
 registration, completed participants may have neither a student ID nor an e-mail.
 The verifier still syncs identifiable completions, but preserves all unmatched
@@ -155,9 +187,9 @@ Then:
   are not in the room): until the admin clicks Approve on a student's row,
   that student sees **no simulation cards at all** — approval overrides the
   active toggles per student — **except simulations they have already
-  completed, which stay visible**: logging out and back in mints a new
-  anonymous account (approval never rides through recovery), so a returning
-  student would otherwise lose sight of finished work until re-approved.
+  completed, which stay visible** even after the instructor revokes approval.
+  Logging out and back in mints a new anonymous account, while the durable
+  student approval remains in effect until explicitly revoked.
   It grants nothing — a completed card can't be launched, it opens the
   already-completed notice — and the waiting note appears only while
   something is genuinely still locked. The student page shows a "waiting for your
@@ -329,9 +361,9 @@ Then:
   identity. That restores the whole profile and their completion history
   (including revocations) from `simPlatformRecovery/{sha256(email)}` — a
   mirror written on every profile/completion sync, fetchable only by exact
-  key (listing denied), with `approved` deliberately NOT in its field set:
-  approval never rides through recovery, so a recovered device waits for the
-  instructor's (one-click, live) approval again. LOCAL mode has no central
+  key (listing denied), with `approved` deliberately NOT in its field set.
+  A recovered device reads the separate durable approval, so the same student
+  ID and e-mail do not need another instructor approval. LOCAL mode has no central
   roster, so it goes straight to the registration form.
 
   **Revoking a completion (a student may retake a simulation).** Removing a

@@ -416,14 +416,15 @@
       appr.title = r.approved ? 'Click to revoke — the student can no longer launch simulations.'
                               : 'Click to let this student play the active simulations.';
       appr.onclick = function () {
+        var approved = !r.approved;
         appr.disabled = true; appr.textContent = '…';
         P.firebase().then(function (F) {
-          return F.approveStudents(uidsOf(r), !r.approved);
+          return F.approveStudents(uidsOf(r), approved);
         }).then(function () {
           /* Repaint the row locally too — the live snapshot normally does it,
              but on a network with a dead streaming channel the click would
              otherwise look like it did nothing. */
-          r.approved = !r.approved;
+          r.approved = approved;
           appr.disabled = false;
           appr.className = r.approved ? 'btn small' : 'btn ghost small';
           appr.textContent = r.approved ? '✓ Approved' : 'Approve';

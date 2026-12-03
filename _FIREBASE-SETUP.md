@@ -50,6 +50,13 @@ set; only the admin can read the roster, delete rows, and set the
 simulation cards, and a student can never approve themselves (their own
 writes must leave `approved` exactly as it was).
 
+Current versions keep the durable decision in `simPlatformApprovals`, keyed
+by the normalized student ID and e-mail. Only the instructor can write these
+records; logging back in does not require another approval. When upgrading an
+existing installation, follow the approval migration and rollout order in the
+README before publishing the new client. Keep the existing Problem Solving
+rules too: it shares this Firebase project.
+
 **If you deployed the rules before the approval gate existed, re-paste and
 Publish the current `simulation/firestore.rules`** — until then the admin's
 Approve button is refused by the old rules and every student stays gated.

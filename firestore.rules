@@ -20,8 +20,8 @@ service cloud.firestore {
 
     // One doc per student, keyed by their anonymous-auth uid. Students write
     // only their own doc with a bounded field set; the roster is admin-only.
-    // 'approved' is the instructor's play gate (only approved students can
-    // launch the active simulations): the ADMIN sets it, and a student can
+    // 'approved' is a compatibility mirror for older pages. The durable
+    // decision lives in simPlatformApprovals. The ADMIN sets it, and a student can
     // never grant it to themselves — their create can't include it, and
     // their update must leave it exactly as it was.
     match /simPlatformStudents/{uid} {
@@ -52,12 +52,47 @@ service cloud.firestore {
       allow delete: if isAdmin();
     }
 
+    // Existing production rules for Problem Solving. This simulation shares
+    // the platform Firebase project; preserve its independent data contract.
+    // The private migration archive deliberately has no client allow rule.
+    match /problemSolvingLegacy/{id} {
+      allow read: if true;
+      allow write: if false;
+    }
+    match /problemSolvingResponses/{id} {
+      allow read: if true;
+      allow create: if request.auth != null
+        && id.matches('[a-zA-Z0-9-]{20,80}')
+        && request.resource.data.keys().hasOnly(['owner','rule','confidence','eventsJson','analysisVersion'])
+        && request.resource.data.owner == request.auth.uid
+        && request.resource.data.rule is string
+        && request.resource.data.rule.size() > 0
+        && request.resource.data.rule.size() <= 5000
+        && request.resource.data.confidence is int
+        && request.resource.data.confidence >= 1
+        && request.resource.data.confidence <= 5
+        && request.resource.data.eventsJson is string
+        && request.resource.data.eventsJson.size() > 2
+        && request.resource.data.eventsJson.size() <= 40000
+        && request.resource.data.analysisVersion == 'evidence-2026-10-13';
+      allow update, delete: if false;
+    }
+
+    // Durable approval keyed by SHA-256(JSON.stringify([normalized e-mail,
+    // normalized student ID])). Only the instructor may grant or revoke it.
+    // Students can fetch one exact identity, never enumerate the class.
+    // This is separate from student-writable registration/recovery data.
+    match /simPlatformApprovals/{key} {
+      allow get: if request.auth != null;
+      allow list, create, update, delete: if isAdmin();
+    }
+
     // E-mail recovery for returning students on a NEW device / cleared
     // browser: the registration (plus play-once completion markers) mirrored
     // under sha256(e-mail). Fetchable only by exact key — you must KNOW the
     // e-mail; listing is denied — and 'approved' is deliberately NOT in the
-    // field set (approval always lives on the uid-keyed roster doc and can
-    // never ride through recovery). Registration data is what classmates
+    // field set (approval lives in a separate admin-only collection).
+    // Registration data is what classmates
     // already know about each other; the admin can delete stale docs.
     match /simPlatformRecovery/{key} {
       allow get: if request.auth != null;
