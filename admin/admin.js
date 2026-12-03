@@ -84,6 +84,64 @@
   }
 
   /* ---------- activation table ---------- */
+  var editingCatalogKey = null;
+  function syncCatalogSessionFields() {
+    var mode = $('ce-session').value;
+    $('ce-param').disabled = mode !== 'auto';
+    $('ce-optional').disabled = mode === 'none';
+  }
+  function openCatalogEditor(s) {
+    editingCatalogKey = s ? s.key : null;
+    $('catalog-editor-title').textContent = s ? 'Edit simulation' : 'Add simulation';
+    $('ce-title').value = s ? s.title : '';
+    $('ce-key').value = s ? s.key : '';
+    $('ce-key').readOnly = !!s;
+    $('ce-url').value = s ? (s.appUrl || s.path) : '';
+    $('ce-admin').value = s ? s.adminUrl : '';
+    $('ce-session').value = s ? (s.session === 'prefill' ? 'auto' : s.session) : 'none';
+    $('ce-param').value = s ? (s.sessionParam || 'code') : 'code';
+    $('ce-integration').value = s ? s.integration : 'launch-only';
+    $('ce-icon').value = s ? s.icon : '🎮';
+    $('ce-description').value = s ? s.blurb : '';
+    $('ce-optional').checked = s ? !!s.optionalSession : false;
+    syncCatalogSessionFields();
+    $('ce-error').textContent = '';
+    $('catalog-editor').hidden = false;
+    $('ce-title').focus();
+  }
+  function stageCatalog(list, sims) {
+    CFG.customSimulations = P.setCustomSimulations(list);
+    CFG.sims = sims;
+    renderTable();
+    buildConsoleOptions();
+    $('catalog-note').textContent = 'List updated locally. Choose Active when ready, then Save to publish these changes.';
+  }
+  if ($('btn-add-simulation')) {
+    $('btn-add-simulation').onclick = function () { openCatalogEditor(null); };
+    $('ce-session').onchange = syncCatalogSessionFields;
+    $('ce-cancel').onclick = function () { $('catalog-editor').hidden = true; };
+    $('ce-title').onblur = function () {
+      if (!editingCatalogKey && !$('ce-key').value) $('ce-key').value = this.value.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '').slice(0, 48);
+    };
+    $('catalog-editor').onsubmit = function (event) {
+      event.preventDefault();
+      try {
+        var entry = P.validateCustomSimulation({
+          key: $('ce-key').value, title: $('ce-title').value, appUrl: $('ce-url').value,
+          adminUrl: $('ce-admin').value, session: $('ce-session').value, sessionParam: $('ce-param').value,
+          integration: $('ce-integration').value, icon: $('ce-icon').value, blurb: $('ce-description').value,
+          optionalSession: $('ce-optional').checked
+        });
+        var list = (CFG.customSimulations || []).slice();
+        var index = list.findIndex(function (s) { return s.key === entry.key; });
+        if (!editingCatalogKey && index >= 0) throw new Error('That key is already in use.');
+        if (editingCatalogKey && entry.key !== editingCatalogKey) throw new Error('An existing simulation’s key cannot change.');
+        if (index >= 0) list[index] = entry; else list.push(entry);
+        stageCatalog(list, collect().sims);
+        $('catalog-editor').hidden = true;
+      } catch (e) { $('ce-error').textContent = e.message || String(e); }
+    };
+  }
   function renderTable() {
     var tb = $('simtab').querySelector('tbody');
     tb.innerHTML = '';
@@ -118,6 +176,21 @@
         a2.href = s.adminUrl; a2.target = '_blank'; a2.rel = 'noopener'; a2.textContent = 'admin ↗';
         links.appendChild(a2);
       }
+      if (s.custom) {
+        var badge = document.createElement('span');
+        badge.className = 'hint'; badge.style.display = 'block';
+        badge.textContent = s.integration === 'profile' ? 'Registration connected' : 'Launch link only';
+        tr.querySelector('.ti').appendChild(badge);
+        var edit = document.createElement('button'); edit.type = 'button'; edit.className = 'btn ghost small'; edit.textContent = 'Edit';
+        edit.onclick = function () { openCatalogEditor(s); };
+        var remove = document.createElement('button'); remove.type = 'button'; remove.className = 'btn ghost small'; remove.textContent = 'Remove';
+        remove.onclick = function () {
+          var state = collect().sims;
+          delete state[s.key];
+          stageCatalog((CFG.customSimulations || []).filter(function (item) { return item.key !== s.key; }), state);
+        };
+        links.appendChild(document.createElement('br')); links.appendChild(edit); links.appendChild(remove);
+      }
       tb.appendChild(tr);
     });
     var note = $('save-note');
@@ -129,12 +202,13 @@
     var sims = {};
     var rows = $('simtab').querySelectorAll('tbody tr');
     Array.prototype.forEach.call(rows, function (tr) {
+      var catalogEntry = P.sim(tr.dataset.key);
+      var enteredSession = tr.querySelector('.c-session').value.trim();
       var e = {
         active: tr.querySelector('.c-active').checked,
-        /* Uppercased: every sim mints UPPERCASE session codes (pf genCode,
-           arena code6, search-v2/ssc/ideasearchlab all A-Z0-9), so a
-           lowercase pin would fail their case-sensitive lookups. */
-        sessionId: tr.querySelector('.c-session').value.trim().toUpperCase(),
+        /* Existing integrations mint uppercase codes. An added simulation
+           can use a case-sensitive code, so retain exactly what was entered. */
+        sessionId: catalogEntry && catalogEntry.custom ? enteredSession : enteredSession.toUpperCase(),
         note: tr.querySelector('.c-note').value.trim()
       };
       if (e.active || e.sessionId || e.note) {
@@ -143,7 +217,7 @@
         sims[tr.dataset.key] = e;
       }
     });
-    return { v: 1, sims: sims };
+    return { v: 1, sims: sims, customSimulations: (CFG.customSimulations || []).slice() };
   }
   /* Button press feedback: label flips to busy → done/failed, then restores. */
   function pressed(btn, busy, done, failed) {
@@ -162,6 +236,7 @@
     var out = collect();
     P.saveConfig(out).then(function (where) {
       CFG.sims = out.sims;   /* re-sort the table on the newly saved state */
+      CFG.customSimulations = out.customSimulations;
       CFG.source = where;
       renderTable();
       buildConsoleOptions();   /* consoles picker follows the activations */
@@ -172,6 +247,7 @@
       $('save-note').textContent = where === 'firestore'
         ? 'Saved — live: open student pages update by themselves.'
         : 'Draft saved in this browser. To publish for students: Download config.json and commit it at simulation/config.json.';
+      if ($('catalog-note')) $('catalog-note').textContent = '';
       end(true);
     }).catch(function (e) {
       $('save-err').textContent = 'Save failed: ' + (e && e.message || e) + (P.configured ? RULES_HINT : '');
@@ -221,6 +297,7 @@
       pick.appendChild(o);
     });
     if (prev && list.some(function (s) { return s.key === prev; })) pick.value = prev;
+    if (pick.onchange) pick.onchange();
   }
   function initConsoles() {
     var pick = $('con-pick');
@@ -230,6 +307,7 @@
       if (!s) return;
       $('con-open').href = s.adminUrl;
       $('con-note').textContent = s.adminNote || '';
+      $('con-embed').disabled = new URL(s.adminUrl, location.href).origin !== location.origin;
       $('con-frame').hidden = true;
     }
     pick.onchange = sync;
@@ -237,6 +315,7 @@
     $('con-embed').onclick = function () {
       var s = P.sim(pick.value);
       if (!s) return;
+      if (new URL(s.adminUrl, location.href).origin !== location.origin) return;
       $('con-frame').hidden = false;
       $('con-frame').src = s.adminUrl;
       $('con-frame').scrollIntoView({ behavior: 'smooth', block: 'nearest' });
@@ -1433,6 +1512,7 @@
   /* ---------- boot ---------- */
   P.watchConfig(function (c) {
     CFG = c;
+    if ($('catalog-note') && c.catalogErrors && c.catalogErrors.length) $('catalog-note').textContent = 'Some added simulations were ignored: ' + c.catalogErrors.join(' ');
     /* Firebase is configured but the config doc could not be read → the rules
        are almost certainly not published. Say so loudly instead of silently
        showing the committed config.json. */

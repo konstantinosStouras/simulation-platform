@@ -77,6 +77,29 @@
       lecture break”, “Part 2 — play only after finishing Sustainable Supply Chains”, “Use the code on the
       board”, “Practice round — results don't count”. Empty means no strip is shown and the card stays
       clean.</p>
+      <div class="actions" style="margin:12px 0">
+        <button id="btn-add-simulation" class="btn ghost" type="button">Add simulation</button>
+        <a href="../integration-guide.html" target="_blank" rel="noopener">Connect registration and results ↗</a>
+      </div>
+      <form id="catalog-editor" class="card" hidden>
+        <h3 id="catalog-editor-title">Add simulation</h3>
+        <p class="hint">Add its student and admin links here. To receive registration data, the simulation needs the shared integration described in the guide. New entries start inactive.</p>
+        <div class="fgrid">
+          <div class="field"><label for="ce-title">Simulation name</label><input id="ce-title" maxlength="100" required></div>
+          <div class="field"><label for="ce-key">Stable key</label><input id="ce-key" maxlength="48" pattern="[a-z][a-z0-9\x2d]{1,47}" placeholder="fast-fashion" required></div>
+          <div class="field"><label for="ce-url">Student URL</label><input id="ce-url" placeholder="/fast-fashion/" required></div>
+          <div class="field"><label for="ce-admin">Admin URL (optional)</label><input id="ce-admin" placeholder="/fast-fashion/admin/"></div>
+          <div class="field"><label for="ce-session">Joining a class</label><select id="ce-session"><option value="none">No session code</option><option value="auto">Pass session code in the URL</option><option value="inapp">Simulation reads the shared session</option></select></div>
+          <div class="field"><label for="ce-param">Session URL parameter</label><input id="ce-param" value="code" maxlength="40"></div>
+          <div class="field"><label for="ce-integration">Registration connection</label><select id="ce-integration"><option value="launch-only">Launch link only</option><option value="profile">Shared integration installed</option></select></div>
+          <div class="field"><label for="ce-icon">Icon</label><input id="ce-icon" value="🎮" maxlength="16"></div>
+          <div class="field"><label for="ce-description">Student description (optional)</label><textarea id="ce-description" maxlength="300" rows="2"></textarea></div>
+        </div>
+        <label class="hint"><input type="checkbox" id="ce-optional"> Session code is optional</label>
+        <p id="ce-error" class="err" role="alert"></p>
+        <div class="actions"><button class="btn" type="submit">Apply to list</button><button id="ce-cancel" class="btn ghost" type="button">Cancel</button></div>
+      </form>
+      <p id="catalog-note" class="hint" role="status"></p>
       <div class="roster-wrap">
         <table class="simtab" id="simtab">
           <thead><tr><th>Simulation</th><th>Active</th><th>Session ID</th><th>Card note</th><th>Links</th></tr></thead>
@@ -200,16 +223,16 @@
 <script src="/lab/answerarena/arena-config.js"></script>
 <script>window.SIMP_BASE = '..';</script>
 <script src="../answers.js"></script>
-<script src="../completions.js?v=20261203-profile"></script>
-<script src="../catalog.js"></script>
+<script src="../completions.js?v=20261203-integrations"></script>
+<script src="../catalog.js?v=20261203-integrations"></script>
 <script src="../approvals.js"></script>
-<script src="../platform.js?v=20261203-profile"></script>
+<script src="../platform.js?v=20261203-integrations"></script>
 <!-- Roster ↔ simulation matching (student ID and/or e-mail) + duplicate
      detection — pure logic, offline-tested by tools/match-guard.mjs. -->
-<script src="./match.js?v=20261203-profile"></script>
+<script src="./match.js?v=20261203-integrations"></script>
 <!-- Per-simulation completion readers for the roster's Verify buttons. -->
-<script src="./verify.js?v=20261203-profile"></script>
-<script src="./profile-update.js?v=20261203-profile"></script>
-<script src="./admin.js?v=20261203-profile"></script>
+<script src="./verify.js?v=20261203-integrations"></script>
+<script src="./profile-update.js?v=20261203-integrations"></script>
+<script src="./admin.js?v=20261203-integrations"></script>
 </body>
 </html>

@@ -1,0 +1,147 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex,nofollow">
+<title>Add a simulation · Integration guide</title>
+<style>
+  :root { color-scheme: light; font-family: system-ui,-apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif; color:#152b3c; background:#f4f7f9; line-height:1.6; }
+  * { box-sizing:border-box; } body { margin:0; } main { max-width:980px; margin:auto; padding:32px 24px 64px; }
+  a { color:#086f79; text-underline-offset:3px; } a:hover { color:#034b52; } nav { margin-bottom:28px; font-size:.95rem; }
+  h1 { font-size:clamp(2rem,4vw,2.8rem); line-height:1.15; margin:12px 0 18px; letter-spacing:-.03em; }
+  h2 { font-size:1.35rem; line-height:1.3; margin:0 0 14px; } h3 { font-size:1.05rem; margin:24px 0 8px; }
+  p { margin:0 0 16px; } .lede { max-width:780px; font-size:1.1rem; color:#425969; }
+  .eyebrow { color:#087780; font-weight:700; font-size:.8rem; letter-spacing:.12em; text-transform:uppercase; }
+  .notice { margin:24px 0; padding:20px 24px; border-left:4px solid #087780; background:#e9f4f4; border-radius:0 10px 10px 0; }
+  .notice p:last-child { margin-bottom:0; } section { background:white; border:1px solid #dfe7ed; border-radius:14px; padding:26px; margin:20px 0; }
+  .step { display:inline-grid; place-items:center; width:30px; height:30px; margin-right:8px; background:#e9f4f4; color:#086f79; border-radius:50%; font-size:.95rem; vertical-align:2px; }
+  ul,ol { padding-left:24px; } li { margin:7px 0; } code { font-family:ui-monospace,SFMono-Regular,Consolas,monospace; font-size:.9em; }
+  :not(pre)>code { background:#edf2f5; padding:2px 5px; border-radius:4px; overflow-wrap:anywhere; }
+  pre { background:#112939; color:#e4f0f5; border-radius:9px; padding:18px; overflow:auto; line-height:1.6; font-size:.84rem; margin:12px 0 18px; tab-size:2; }
+  .code-header { display:flex; align-items:center; justify-content:space-between; gap:16px; margin-top:22px; }
+  .code-header strong { font-size:.95rem; } button { border:1px solid #087780; border-radius:7px; padding:7px 13px; background:white; color:#086f79; cursor:pointer; font:inherit; font-size:.85rem; }
+  button:hover { background:#e9f4f4; } button:focus-visible,a:focus-visible { outline:3px solid #e8a839; outline-offset:3px; }
+  .muted { color:#526878; font-size:.94rem; } .status { min-height:1.5em; color:#086f79; font-size:.9rem; }
+  .table-wrap { overflow:auto; } table { width:100%; border-collapse:collapse; font-size:.93rem; } th,td { text-align:left; vertical-align:top; border-bottom:1px solid #e0e8ed; padding:11px 8px; } th { color:#3e5869; }
+  footer { margin-top:28px; font-size:.94rem; color:#526878; } @media(max-width:600px) { main { padding:22px 14px 40px; } section { padding:20px 16px; } pre { padding:14px; } }
+</style>
+</head>
+<body>
+<main>
+  <nav><a href="./admin/">← Back to platform admin</a></nav>
+  <div class="eyebrow">Developer setup</div>
+  <h1>One registration, matched to every play</h1>
+  <p class="lede">Add your simulation to the platform, receive each participant’s complete registration, and save it alongside their existing simulation account and results.</p>
+  <div class="notice"><p><strong>Adding a link does not add a database integration.</strong> The catalog controls where students go. Your simulation must have its own participant storage and save the received profile. A prototype with no backend remains a prototype until that storage and its access rules are implemented.</p></div>
+
+  <section>
+    <h2><span class="step">1</span>Add the simulation link</h2>
+    <p>In the platform admin, choose <strong>Add simulation</strong>, give it a stable key, enter its student and admin URLs, and specify how it receives a session code. Save the list when ready.</p>
+    <p class="muted">Keep the key for that same simulation as it evolves; use a new key for a different game. New listings start inactive, and removing a listing does not delete participant records or results.</p>
+    <p>For automatic profile transfer, host the receiving page on the same origin as the platform, such as <code>https://www.stouras.com/lab/my-simulation/</code>. Use the exact catalog key in the SDK below. A different domain needs a separate authenticated backend exchange.</p>
+    <p class="muted">The launch URL carries an opaque token. Keep names, email addresses and demographics out of URL parameters.</p>
+  </section>
+
+  <section>
+    <h2><span class="step">2</span>Load the receiving SDK</h2>
+    <p>Include this script before your application module. It loads the shared profile reader automatically and supports concurrent tabs and reloads.</p>
+    <div class="code-header"><strong>Simulation HTML</strong><button type="button" data-copy="html-starter">Copy HTML</button></div>
+    <pre><code id="html-starter">&lt;script src="/simulation/integration.js"&gt;&lt;/script&gt;
+&lt;script type="module" src="./app.js"&gt;&lt;/script&gt;</code></pre>
+    <p>Call <code>connect</code> from your application module. It returns <code>null</code> for a direct visitor with no platform launch. An invalid explicit launch throws: show the error and offer to reopen from the platform instead of silently using another registration.</p>
+  </section>
+
+  <section>
+    <h2><span class="step">3</span>Attach it to your existing participant</h2>
+    <p>The <a href="./integration-firestore.js">Firestore attachment module</a> uses your existing Firebase SDK, Auth instance and participant reference. First complete your normal authenticated join. Then run the hook below before displaying gameplay.</p>
+    <p>Place this in your application module, where <code>runTransaction</code> is already imported from your Firebase SDK. Call it with the actual joined participant reference and resolved session code. Use <code>null</code> for a sessionless simulation.</p>
+    <div class="code-header"><strong>Application module hook</strong><button type="button" data-copy="module-starter">Copy JavaScript</button></div>
+    <pre><code id="module-starter">import { attachPlatformRegistration } from
+  '/simulation/integration-firestore.js';
+
+export async function connectPlatformParticipant({
+  auth, db, participantRef, sessionCode
+}) {
+  const platform = await window.SimpIntegration.connect({
+    simulation: 'my-simulation', // exact catalog key
+    session: sessionCode
+  });
+  if (!platform) return null; // use your standalone flow
+
+  await attachPlatformRegistration({
+    context: platform,
+    auth, db, participantRef,
+    firestore: { runTransaction },
+    ownerField: 'uid',       // your participant's Auth UID field
+    profileField: 'platform'
+  });
+
+  return platform; // safe to show gameplay after this resolves
+}</code></pre>
+    <p class="muted"><strong>Using a bundler?</strong> The static import above is for native browser modules. Vite and other bundlers may try to resolve that server path during the build. Keep it external in the build configuration, or load it at runtime inside your async startup:</p>
+    <pre><code>const moduleUrl = new URL('/simulation/integration-firestore.js', location.origin).href;
+const { attachPlatformRegistration } = await import(/* @vite-ignore */ moduleUrl);</code></pre>
+    <p>The adapter requires an existing participant whose owner field equals <code>auth.currentUser.uid</code>. It changes only the profile field, preserves gameplay and existing snapshot values, fills missing registration fields, and safely repeats after a retry. It refuses missing participants, foreign owners and conflicting email/student-ID pairs.</p>
+    <div class="notice"><p><strong>Keep account ownership and session admission in your app.</strong> Use an isolated participant Auth instance, restore it before creating an account, and enforce membership in database rules. Never reuse an instructor’s signed-in account. The profile and its identity hash are data, not proof of permission.</p></div>
+    <p>If attachment fails, keep gameplay blocked and show a retry. Other databases can use <code>platform.registration()</code> with the same ownership checks and an atomic write in their own backend.</p>
+  </section>
+
+  <section>
+    <h2><span class="step">4</span>Join results and export the complete profile</h2>
+    <p>Every response, round, survey and score must refer to the <strong>simulation participant’s document ID</strong>. Store the platform UID separately inside the registration. For team games, link the participant to the authorized team and that team’s results.</p>
+    <p>Save final results successfully before calling <code>platform.complete()</code>. The completion call only updates the platform card; it does not save gameplay or independently verify completion. Use a stable result ID for retries and add a read-only verification adapter when needed.</p>
+    <pre><code>await saveFinalResults(); // must reject if the durable write fails
+platform?.complete();   // only when this simulation is truly finished</code></pre>
+    <p>Save the entire registration even when your form asks fewer questions. <code>registration().profile</code> retains every original field, including future nested answers and names that collide with metadata. Keep it private from other participants.</p>
+    <pre><code>const raw = participant.platform.profile || participant.platform;
+const profileColumns = SimpIntegration.flattenProfile(raw);
+const exportRow = { participantId, ...profileColumns, ...resultColumns };</code></pre>
+    <p class="muted">Build export headers from the union of all rows. Nested answers become JSON cells; formula-like strings are protected by default. Your CSV writer must still quote delimiters and line breaks.</p>
+  </section>
+
+  <section>
+    <h2>Reference and release checks</h2>
+    <div class="table-wrap"><table>
+      <thead><tr><th>Context method</th><th>Purpose</th></tr></thead>
+      <tbody>
+        <tr><td><code>profile</code></td><td>Immutable complete registration.</td></tr>
+        <tr><td><code>registration()</code></td><td>Fresh storage copy plus source, simulation, session, launch and platform UID metadata. Rejects a changed launch.</td></tr>
+        <tr><td><code>identityKey()</code></td><td>Stable SHA-256 of normalized email and student ID for account partitioning. Not an access credential.</td></tr>
+        <tr><td><code>assertCurrent()</code></td><td>Rejects a changed registration or launch before your own writes.</td></tr>
+        <tr><td><code>assertCompatible(existing)</code></td><td>Prevents automatic reassignment of an existing profile to a different identity.</td></tr>
+        <tr><td><code>complete()</code></td><td>Notifies the platform after your final save succeeds.</td></tr>
+      </tbody>
+    </table></div>
+    <ul>
+      <li>Register once, play a real round and inspect the saved full profile and its joined result.</li>
+      <li>Retry a failed save, reload, launch two sessions and switch students on one device.</li>
+      <li>Keep an instructor signed in while testing the participant flow.</li>
+      <li>Verify that foreign accounts cannot read profiles or write another participant’s results.</li>
+      <li>Export a participant with an extra nested registration field and verify that it survives.</li>
+    </ul>
+    <p>Run the SDK and attachment tests with <code>node tools/integration-guard.cjs</code>. Test your own backend rules and real UI as well.</p>
+    <p><a href="./INTEGRATION.md">Full developer notes and transaction examples</a> · <a href="./integration.js">Receiving SDK</a> · <a href="./integration-firestore.js">Firestore attachment module</a></p>
+  </section>
+  <p id="copy-status" class="status" role="status" aria-live="polite"></p>
+  <footer>Existing connected simulations keep their current integrations. This reusable contract is for receiving applications that have storage and access rules of their own.</footer>
+</main>
+<script>
+document.querySelectorAll('[data-copy]').forEach(function (button) {
+  button.addEventListener('click', async function () {
+    var code = document.getElementById(button.dataset.copy);
+    try {
+      await navigator.clipboard.writeText(code.textContent);
+      document.getElementById('copy-status').textContent = 'Copied. Paste into your simulation project.';
+      var label = button.textContent; button.textContent = 'Copied';
+      setTimeout(function () { button.textContent = label; }, 1800);
+    } catch (error) {
+      var range = document.createRange(); range.selectNodeContents(code);
+      var selection = window.getSelection(); selection.removeAllRanges(); selection.addRange(range);
+      document.getElementById('copy-status').textContent = 'Clipboard unavailable. The snippet is selected; copy it with your keyboard.';
+    }
+  });
+});
+</script>
+</body>
+</html>

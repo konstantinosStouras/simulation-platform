@@ -26,7 +26,8 @@ A completed game calls `simpMarkCompleted()` only after its required data has be
 | Search for Knowledge | Full profile on the participant and run summary, plus registration events; gameplay is scoped by run and participant code | Run export includes `platform_*` fields; completion verification can match student ID or email |
 | Problem Solving | Private `problemSolvingProfiles/{submissionId}` record paired with the exact public gameplay response ID | **Download CSV with registration** requires instructor authentication and joins the profile to its response; public reports and ordinary CSV remain anonymous |
 | Sustainable Supply Chains | Private participant registration under the session, linked to the participant’s firm | Data view plus **Participants** and **ParticipantRounds** exports link full registration to firm results |
-| Newsvendor | External origin; no automatic registration transfer is implemented | Launch dialog provides details to copy; the external application is administered separately |
+| Fast Fashion Ops | Full platform registration is attached to the authenticated participant and session records | Its own instructor admin and exports join registration to play data |
+| Newsvendor | External origin; launch and optional class code are supported | The external application is administered separately; no automatic profile transfer |
 | Trust the AI? | No data backend or participant logging | No registration/gameplay export is implemented |
 
 Newsvendor and Trust the AI? do **not** satisfy automatic full-profile persistence. The platform does not claim that they do. Adding them requires a supported receiving integration and, for Trust the AI?, a data backend.
@@ -34,6 +35,12 @@ Newsvendor and Trust the AI? do **not** satisfy automatic full-profile persisten
 PortfolioFit, Answer Arena, and Search isolate their Firebase authentication by the normalized participant identity and class session. Reopening the same participant/session in the same browser resumes its account; another student or session cannot silently reuse it. Search also refuses to take over a code claimed by another browser. The instructor must release that code when such a transfer is intended.
 
 ## Instructor workflow
+
+Use **Add simulation** in the admin panel to add another student URL, admin URL, stable key, and session-code convention. New entries start inactive. **Apply to list** stages a change; **Save** publishes it to students through the existing configuration. Added simulations can be edited or removed without changing the source code. Removing a listing leaves registrations and gameplay untouched. Custom session codes retain their exact case.
+
+A link alone does not save registration data in another application. For a simulation hosted on this website, install the shared SDK and attach the complete snapshot to its existing authenticated participant. The [integration guide](integration-guide.html), [developer notes](INTEGRATION.md), and tested [Firestore attachment adapter](integration-firestore.js) provide the reusable contract. The adapter preserves existing results, checks the participant owner, and refuses conflicting identities. Other databases can save the same snapshot with equivalent ownership and transaction checks. Keep incomplete integrations inactive until a real round and export have been verified.
+
+External sites can be added as launch links. They require a separate receiving integration to accept private profiles; the platform does not put those profiles in URLs. Newsvendor opens on its existing Firebase site and can receive an optional class code.
 
 1. Open `/simulation/admin/` and sign in.
 2. Create/configure class sessions in each simulation’s own admin console.
@@ -99,6 +106,8 @@ node tools/launch-isolation-guard.cjs
 node tools/profile-update-guard.cjs
 node tools/bulk-profile-update-guard.cjs
 node tools/profile-verification-guard.cjs
+node tools/catalog-guard.cjs
+node tools/integration-guard.cjs
 ```
 
 Run `tools/approval-rules-guard.cjs` against a loopback Firestore emulator using project `demo-simulation-approval`. It checks actual backend enforcement, including profile recovery, approval ownership, and Problem Solving’s private profile isolation. The script refuses a non-loopback emulator host and does not use production credentials.
@@ -106,5 +115,7 @@ Run `tools/approval-rules-guard.cjs` against a loopback Firestore emulator using
 `tools/approval-browser-server.cjs` provides an emulator-only synthetic instructor/student fixture. `tools/platform-browser-guard.mjs` exercises the browser workflow. Synthetic tests must remain separate from real classroom/research data.
 
 Cross-repository persistence/export checks are `tools/simulation-profile-guard.cjs` (PortfolioFit/Answer Arena), `tools/arena-completion-guard.cjs`, `tools/problem-profile-guard.cjs`, and `tools/ssc-profile-guard.cjs`. They execute receiving source functions using synthetic stores, including rejected writes and idempotent retries. They default to staged source under `.integration-work`; the PortfolioFit/Answer Arena guards also accept `SIM_INTEGRATION_ROOT`. Receiving repositories have their own build and regression checks.
+
+The shared receiver is checked by `tools/integration-guard.cjs` (310 contract checks), `tools/integration-emulator-guard.cjs` (21 real transaction/rules checks on a loopback emulator), and `tools/catalog-browser-guard.mjs` (actual admin-to-student launch, full-profile receipt, completion and listing removal). The emulator fixture uses only `demo-sdk-attachment`; it cannot target production.
 
 Some older guards (`smoke.mjs`, `handoff-guard.mjs`, and related legacy integration checks) still assume the former website monorepo layout. Use a matching fixture layout or the current browser and cross-repository checks; a missing old path is not a passing integration test.

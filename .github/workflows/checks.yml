@@ -22,3 +22,5 @@ jobs:
           node tools/profile-verification-guard.cjs
           node tools/identity-collision-guard.cjs
           node tools/match-guard.mjs
+          node tools/catalog-guard.cjs
+          node tools/integration-guard.cjs

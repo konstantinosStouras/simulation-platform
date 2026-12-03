@@ -1,5 +1,6 @@
 /* Simulation Platform — catalog of hosted simulations (one entry per app).
-   This file is the ONE place that knows how each simulation is launched,
+   This file defines the built-in simulations. Additional simulations can be
+   saved in the platform admin without editing this file. It describes how each built-in is launched,
    how it receives a Session ID, and where its own admin panel lives.
    DELIBERATELY CURATED (per the owner): only the class simulations are
    listed — the practice/tool/retired apps under /lab/ (portfoliofit-testing,
@@ -137,9 +138,17 @@ window.SIMP_CATALOG = [
     path: '/lab/newsvendor/',
     external: 'https://newsvendor-kostas.web.app/',
     blurb: 'Order inventory under uncertain demand — the classic newsvendor problem.',
-    session: 'none', manualCopy: true,
+    session: 'prefill', sessionParam: 'code', optionalSession: true,
     adminUrl: null, adminAuth: null,
-    adminNote: 'Hosted separately on Firebase Hosting (newsvendor-kostas.web.app); administer it there. Cross-origin, so the platform cannot pre-fill it — students copy their details from the launch dialog.'
+    adminNote: 'Hosted separately on Firebase Hosting. The platform opens the game and can pass a class code; the game asks for its own player name. Full-profile transfer is not enabled for this external site.'
+  },
+  {
+    key: 'fast-fashion', title: 'Fast Fashion Ops', icon: '👕',
+    path: '/fast-fashion-simulation/',
+    blurb: 'Run a fashion retailer through classroom practice and competition seasons.',
+    session: 'auto', sessionParam: 'sessionCode', optionalSession: true,
+    adminUrl: '/fast-fashion-simulation/admin/', adminAuth: 'firebase',
+    adminNote: 'Use the Fast Fashion Ops instructor admin to create a class and review participant results. Students retain the app’s verified sign-in; their platform profile is saved with each session’s participant and included in results exports. Keep inactive until the class is ready.'
   },
   {
     key: 'search-v2', title: 'Search for Knowledge, with & without AI', icon: '🔎',

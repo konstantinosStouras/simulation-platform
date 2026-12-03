@@ -29,7 +29,76 @@
   var profileEpoch = 0;                   // cancels queued writes after logout
 
   /* ---------- catalog ---------- */
-  function catalog() { return window.SIMP_CATALOG || []; }
+  var customSimulations = [];
+  function catalog() { return (window.SIMP_CATALOG || []).concat(customSimulations); }
+  function siteOrigin() {
+    return typeof location !== 'undefined' && location.origin ? location.origin : 'https://www.stouras.com';
+  }
+  function safeSimulationUrl(value, optional) {
+    value = String(value || '').trim();
+    if (!value && optional) return '';
+    if (!value || /[\u0000-\u0020\\]/.test(value) || value.indexOf('//') === 0) throw new Error('Use an HTTPS URL or a path beginning with /.');
+    var url = new URL(value, siteOrigin());
+    if ((value.charAt(0) !== '/' && !/^https:\/\//i.test(value)) ||
+        (url.protocol !== 'https:' && url.origin !== siteOrigin()) || url.username || url.password) {
+      throw new Error('Use an HTTPS URL without embedded credentials.');
+    }
+    return url.origin === siteOrigin() ? url.pathname + url.search + url.hash : url.href;
+  }
+  function validateCustomSimulation(value) {
+    value = value || {};
+    var key = String(value.key || '').trim();
+    if (!/^[a-z][a-z0-9-]{1,47}$/.test(key) || key === 'constructor' || key === 'prototype') throw new Error('The key must be 2–48 lowercase letters, digits or hyphens, beginning with a letter.');
+    if ((window.SIMP_CATALOG || []).some(function (s) { return s.key === key; })) throw new Error('That key belongs to a built-in simulation.');
+    var title = String(value.title || '').trim();
+    if (!title || title.length > 100) throw new Error('Enter a simulation name of at most 100 characters.');
+    var appUrl = safeSimulationUrl(value.appUrl || value.external || value.path);
+    var external = /^https:\/\//i.test(appUrl);
+    var integration = value.integration === 'profile' ? 'profile' : 'launch-only';
+    if (external && integration === 'profile') throw new Error('Automatic registration requires a simulation hosted on this website. Use launch-only for an external site.');
+    var session = value.session || 'none';
+    if (['none', 'auto', 'prefill', 'inapp'].indexOf(session) < 0) throw new Error('Choose a supported session mode.');
+    var param = String(value.sessionParam || '').trim();
+    if ((session === 'auto' || session === 'prefill') && !/^[a-zA-Z][a-zA-Z0-9_-]{0,39}$/.test(param)) throw new Error('Enter the session URL parameter, for example code.');
+    if (/^(simpLaunch|__proto__|constructor|prototype)$/i.test(param)) throw new Error('That URL parameter is reserved.');
+    return {
+      key: key, title: title, icon: String(value.icon || '🎮').slice(0, 16),
+      appUrl: appUrl, path: appUrl, external: external ? appUrl : '', custom: true,
+      blurb: String(value.blurb || '').trim().slice(0, 300),
+      session: session, sessionParam: session === 'none' || session === 'inapp' ? '' : param,
+      optionalSession: session !== 'none' && !!value.optionalSession,
+      integration: integration, adminUrl: safeSimulationUrl(value.adminUrl, true),
+      adminAuth: value.adminAuth === 'firebase' ? 'firebase' : 'open',
+      adminNote: integration === 'profile'
+        ? 'This simulation uses the shared registration integration. Its own backend and admin export must save the full profile with the participant’s gameplay.'
+        : 'Launch link only. This simulation has not been connected to automatic registration storage.'
+    };
+  }
+  function setCustomSimulations(values) {
+    if (!Array.isArray(values) || values.length > 100) throw new Error('At most 100 added simulations are supported.');
+    var seen = Object.create(null);
+    var next = values.map(function (s) {
+      var clean = validateCustomSimulation(s);
+      if (seen[clean.key]) throw new Error('Two simulations use the key ' + clean.key + '.');
+      seen[clean.key] = true;
+      return clean;
+    });
+    customSimulations = next;
+    return JSON.parse(JSON.stringify(next));
+  }
+  function receivedConfig(c, source) {
+    c = c || {};
+    var errors = [], valid = [];
+    (Array.isArray(c.customSimulations) ? c.customSimulations.slice(0, 100) : []).forEach(function (item) {
+      try {
+        var clean = validateCustomSimulation(item);
+        if (valid.some(function (s) { return s.key === clean.key; })) throw new Error('Duplicate key ' + clean.key);
+        valid.push(clean);
+      } catch (e) { errors.push(String(e.message || e)); }
+    });
+    setCustomSimulations(valid);
+    return { sims: c.sims || {}, customSimulations: valid, catalogErrors: errors, source: source };
+  }
   function sim(key) {
     var c = catalog();
     for (var i = 0; i < c.length; i++) if (c[i].key === key) return c[i];
@@ -279,22 +348,24 @@
       var stop = function () {};
       fb().then(function (F) {
         stop = F.watchConfig(function (c) {
-          if (c) cb({ sims: c.sims || {}, source: 'firestore' });
-          else fetchStatic().then(function (s) { cb({ sims: s.sims || {}, source: 'static' }); });
+          if (c) cb(receivedConfig(c, 'firestore'));
+          else fetchStatic().then(function (s) { cb(receivedConfig(s, 'static')); });
         });
       }).catch(function () {
-        fetchStatic().then(function (s) { cb({ sims: s.sims || {}, source: 'static' }); });
+        fetchStatic().then(function (s) { cb(receivedConfig(s, 'static')); });
       });
       return function () { stop(); };
     }
     var d = draft();
-    if (d) { cb({ sims: d.sims || {}, source: 'draft' }); return function () {}; }
-    fetchStatic().then(function (s) { cb({ sims: s.sims || {}, source: 'static' }); });
+    if (d) { cb(receivedConfig(d, 'draft')); return function () {}; }
+    fetchStatic().then(function (s) { cb(receivedConfig(s, 'static')); });
     return function () {};
   }
   /* saveConfig(c): Firestore in Firebase mode; the local draft otherwise.
      Resolves to 'firestore' | 'draft'. */
   function saveConfig(c) {
+    try { c.customSimulations = setCustomSimulations(c.customSimulations || customSimulations); }
+    catch (e) { return Promise.reject(e); }
     if (CONFIGURED) return fb().then(function (F) { return F.saveConfig(c).then(function () { return 'firestore'; }); });
     saveDraft(c);
     return Promise.resolve('draft');
@@ -312,8 +383,22 @@
         if (extra[k] != null && extra[k] !== '') q.push(encodeURIComponent(k) + '=' + encodeURIComponent(extra[k]));
       });
     }
-    if (q.length) url += (url.indexOf('?') >= 0 ? '&' : '?') + q.join('&');
+    if (q.length) url = appendQuery(url, q.join('&'));
     return url;
+  }
+  function appendQuery(url, query) {
+    var parts = url.split('#'), base = parts.shift();
+    var question = base.indexOf('?');
+    var path = question < 0 ? base : base.slice(0, question);
+    var pairs = question < 0 ? [] : base.slice(question + 1).split('&').filter(Boolean);
+    function key(pair) {
+      try { return decodeURIComponent(pair.split('=')[0].replace(/\+/g, ' ')); } catch (e) { return pair.split('=')[0]; }
+    }
+    query.split('&').forEach(function (pair) {
+      pairs = pairs.filter(function (previous) { return key(previous) !== key(pair); });
+      pairs.push(pair);
+    });
+    return path + '?' + pairs.join('&') + (parts.length ? '#' + parts.join('#') : '');
   }
   /* launch(key, session): writes the handoff + any storage seeds, returns the
      URL to open (null for an unknown key). */
@@ -348,7 +433,7 @@
       });
     } catch (e) { throw new Error('Your registration could not be passed to the simulation. Please allow browser storage and try again.'); }
     var url = buildLaunch(s, profile, session);
-    if (!s.external) url += (url.indexOf('?') >= 0 ? '&' : '?') + 'simpLaunch=' + encodeURIComponent(launchId);
+    if (!s.external) url = appendQuery(url, 'simpLaunch=' + encodeURIComponent(launchId));
     return url;
   }
 
@@ -925,7 +1010,7 @@
 
   window.SimPlatform = {
     configured: CONFIGURED,
-    catalog: catalog, sim: sim,
+    catalog: catalog, sim: sim, validateCustomSimulation: validateCustomSimulation, setCustomSimulations: setCustomSimulations,
     getProfile: getProfile, saveProfile: saveProfile, clearProfile: clearProfile, syncProfile: syncProfile,
     logout: logout, completed: completed, syncCompleted: syncCompleted,
     recoverByEmail: recoverByEmail,
