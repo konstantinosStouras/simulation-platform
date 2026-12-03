@@ -11,6 +11,7 @@ const snap=key=>({exists:()=>docs.has(key),data:()=>clone(docs.get(key))});
 const D={
  getFirestore:()=>({}),doc:(_,p)=>p,
  getDoc:async p=>snap(p),getDocFromServer:async p=>snap(p),
+ setDoc:async(p,v)=>{writes.push(p);docs.set(p,{...docs.get(p),...clone(v)});},
  serverTimestamp:()=> 'SERVER_TIMESTAMP',
  runTransaction:async(_,fn)=>{const tx=D.writeBatch();tx.get=async p=>snap(p);const value=await fn(tx);await tx.commit();return value;},
  updateDoc:async(p,v)=>{if(!docs.has(p))throw Error('not-found');writes.push(p);docs.set(p,{...docs.get(p),...clone(v)});},
@@ -59,7 +60,7 @@ vm.runInContext(source,context);
  await assert.rejects(()=>F.profileForLaunch(),/approved/);
  await assert.rejects(()=>F.saveCompleted({game:{ts:999}}),/not-found/);
  assert.equal(docs.has('simPlatformStudents/u1'),false);
- assert.ok(writes.every(p=>p.startsWith('simPlatformStudents/')||p.startsWith('simPlatformRecovery/')||p.startsWith('simPlatformRecoveryAccess/')||p.startsWith('simPlatformApprovals/')));
+ assert.ok(writes.every(p=>/^simPlatform(Students|Recovery|RecoveryAccess|Approvals|StudentIdentities|StudentSessions)\//.test(p)));
  console.log('PASS: edit, recovery migration, fresh launch, immutable handoff, isolated deletion, and no completion resurrection');
 })().catch(e=>{console.error(e);process.exitCode=1;});
 

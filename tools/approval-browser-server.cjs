@@ -10,7 +10,8 @@ const { createHash } = require('node:crypto');
 const Approval = require('../approvals.js');
 const Answers = require('../answers.js');
 const project = 'demo-simulation-approval', root = resolve(__dirname, '..');
-const db = `http://127.0.0.1:8787/v1/projects/${project}/databases/(default)/documents`;
+const firestorePort = Number(process.env.SIM_TEST_FIRESTORE_PORT || 8787), authPort = Number(process.env.SIM_TEST_AUTH_PORT || 9099), httpPort = Number(process.env.SIM_TEST_HTTP_PORT || 4175);
+const db = `http://127.0.0.1:${firestorePort}/v1/projects/${project}/databases/(default)/documents`;
 function fields(data) {
   return Object.fromEntries(Object.entries(data).map(([k, v]) => [k, typeof v === 'boolean' ? { booleanValue: v } :
     typeof v === 'object' ? { mapValue: { fields: fields(v) } } : { stringValue: String(v) }]));
@@ -25,9 +26,11 @@ async function seed(path, data) {
   const hash = value => createHash('sha256').update(value).digest('hex');
   await seed('simPlatformRecovery/' + hash(p.email), p);
   await seed('simPlatformStudents/legacy-browser', { ...p, uid: 'legacy-browser', approved: true });
+  await seed('simPlatformStudentIdentities/' + [p.email, p.studentId.toLowerCase()].map(hash).join('_'), { email: p.email, studentId: p.studentId.toLowerCase(), recordId: 'legacy-browser' });
+  await seed('simPlatformStudentSessions/legacy-browser', { recordId: 'legacy-browser' });
   await seed('simPlatformApprovals/' + hash(Approval.identity(p)), Approval.record(p, true));
   await seed('simPlatform/config', { sims: { 'search-v2': { active: true, sessionId: 'TEST' } } });
-  const signup = await fetch('http://127.0.0.1:9099/identitytoolkit.googleapis.com/v1/accounts:signUp?key=test', {
+  const signup = await fetch(`http://127.0.0.1:${authPort}/identitytoolkit.googleapis.com/v1/accounts:signUp?key=test`, {
     method: 'POST', headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ email: 'admin@admin.com', password: 'test-only-approval', returnSecureToken: true })
   });
@@ -49,10 +52,10 @@ async function seed(path, data) {
       let body = await readFile(path, 'utf8');
       if (relative === 'firebase-config.js') body = `window.SIMP_FIREBASE_CONFIG={apiKey:'test',projectId:'${project}',authDomain:'localhost',appId:'test'};window.SIMP_ADMIN_EMAILS=['admin@admin.com'];`;
       if (relative === 'platform.js') body = body
-        .replace('var auth = A.getAuth(app);', "var auth = A.getAuth(app); A.connectAuthEmulator(auth, 'http://127.0.0.1:9099', {disableWarnings:true});")
-        .replace('var confRef = D.doc(fs, PATHS.config);', "D.connectFirestoreEmulator(fs, '127.0.0.1', 8787); var confRef = D.doc(fs, PATHS.config);");
+        .replace('var auth = A.getAuth(app);', `var auth = A.getAuth(app); A.connectAuthEmulator(auth, 'http://127.0.0.1:${authPort}', {disableWarnings:true});`)
+        .replace('var confRef = D.doc(fs, PATHS.config);', `D.connectFirestoreEmulator(fs, '127.0.0.1', ${firestorePort}); var confRef = D.doc(fs, PATHS.config);`);
       res.setHeader('Content-Type', ({ '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css', '.json': 'application/json' })[extname(path)] || 'text/plain');
       res.setHeader('Cache-Control', 'no-store'); res.end(body);
     } catch { res.writeHead(404); res.end(); }
-  }).listen(4175, '127.0.0.1', () => console.log('Approval fixture ready at http://127.0.0.1:4175/simulation/'));
+  }).listen(httpPort, '127.0.0.1', () => console.log(`Approval fixture ready at http://127.0.0.1:${httpPort}/simulation/`));
 })().catch(e => { console.error(e); process.exitCode = 1; });

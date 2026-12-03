@@ -99,7 +99,9 @@ window.SIMP_COMPLETIONS = (function () {
       g[k].rows.push(r);
       if (r && r.uid) {
         g[k].uids.push(r.uid);
-        g[k].refs.push({ uid: r.uid, email: (r && r.email) || null });
+        var aliasEmails = new Set([r.email || null]);
+        (r.loginIdentities || []).forEach(function (identity) { if (identity.email) aliasEmails.add(identity.email); });
+        aliasEmails.forEach(function (email) { g[k].refs.push({ uid: r.uid, email: email }); });
       }
     });
     Object.keys(g).forEach(function (k) { g[k].completed = mergeCompleted(g[k].rows); });

@@ -111,5 +111,30 @@ async function expect(status, ...args) {
   const rejectedId='rejected-response-1234567890';
   await expect(403, ':commit', 'POST', {writes:[makeWrite('problemSolvingResponses',rejectedId,response),makeWrite('problemSolvingProfiles',rejectedId,{...privateProfile,owner:'other'})]},student);
   await expect(404, '/problemSolvingResponses/'+rejectedId, 'GET', null, null);
+  // Stable student records: a new browser may bind with the pair, but cannot create a duplicate or forge a route.
+  const firstBrowser = token('first-browser'), nextBrowser = token('next-browser'), stranger = token('stranger');
+  const stableIdentity = { email: 'stable@example.test', studentId: 'stable-id' };
+  const indexKey = [stableIdentity.email, stableIdentity.studentId].map(v => createHash('sha256').update(v).digest('hex')).join('_');
+  await expect(200, ':commit', 'POST', { writes: [
+    makeWrite('simPlatformStudents', 'first-browser', { ...stableIdentity, uid: 'first-browser' }),
+    makeWrite('simPlatformStudentIdentities', indexKey, { ...stableIdentity, recordId: 'first-browser' }),
+    makeWrite('simPlatformStudentSessions', 'first-browser', { recordId: 'first-browser' })
+  ] }, firstBrowser);
+  await expect(403, '/simPlatformStudents/next-browser', 'PATCH', { fields: fields({ ...stableIdentity, uid: 'next-browser' }) }, nextBrowser);
+  await expect(403, '/simPlatformStudents/first-browser', 'GET', null, nextBrowser);
+  await expect(403, '/simPlatformStudentSessions/next-browser', 'PATCH', { fields: fields({ recordId: 'first-browser' }) }, nextBrowser);
+  await expect(200, '/simPlatformRecoveryAccess/next-browser', 'PATCH', { fields: fields(stableIdentity) }, nextBrowser);
+  await expect(200, '/simPlatformStudentSessions/next-browser', 'PATCH', { fields: fields({ recordId: 'first-browser' }) }, nextBrowser);
+  await expect(200, '/simPlatformStudents/first-browser', 'GET', null, nextBrowser);
+  await expect(200, '/simPlatformStudents/first-browser?updateMask.fieldPaths=completed', 'PATCH', { fields: fields({ completed: { search: { ts: 123 } } }) }, nextBrowser);
+  await expect(403, '/simPlatformStudents/first-browser?updateMask.fieldPaths=approved', 'PATCH', { fields: fields({ approved: true }) }, nextBrowser);
+  await expect(403, '/simPlatformStudents/first-browser?updateMask.fieldPaths=consolidationVersion', 'PATCH', { fields: fields({ consolidationVersion: 999 }) }, nextBrowser);
+  await expect(403, '/simPlatformStudentSessions/next-browser', 'GET', null, stranger);
+  await expect(403, '/simPlatformStudentIdentities/' + indexKey + '?updateMask.fieldPaths=recordId', 'PATCH', { fields: fields({ recordId: 'stranger' }) }, nextBrowser);
+  await expect(403, '/simPlatformStudentIdentities/wrong-key', 'PATCH', { fields: fields({ ...stableIdentity, recordId: 'first-browser' }) }, firstBrowser);
+  await expect(403, '/simPlatformStudentIdentities', 'GET', null, nextBrowser);
+  await expect(200, '/simPlatformStudentArchive/test/records/old', 'PATCH', { fields: fields({ original: 'private original record' }) }, 'owner');
+  await expect(403, '/simPlatformStudentArchive/test/records/old', 'GET', null, nextBrowser);
+  await expect(200, '/simPlatformStudentArchive/test/records/old', 'GET', null, admin);
   console.log('PASS: real Firestore rules deny student approval writes, deletion, enumeration, email-only recovery reads, foreign profile/completion writes and forged keys; allow pair-based recovery, identity corrections, instructor decisions and normal updates');
 })().catch(e => { console.error(e); process.exitCode = 1; });

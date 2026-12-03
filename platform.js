@@ -13,7 +13,7 @@
   /* Defaults MERGED under any override, so a firebase-config.js written
      before a new path existed can never leave it undefined. */
   var PATHS = Object.assign(
-    { config: 'simPlatform/config', students: 'simPlatformStudents', recovery: 'simPlatformRecovery', recoveryAccess: 'simPlatformRecoveryAccess', approvals: 'simPlatformApprovals' },
+    { config: 'simPlatform/config', students: 'simPlatformStudents', recovery: 'simPlatformRecovery', recoveryAccess: 'simPlatformRecoveryAccess', approvals: 'simPlatformApprovals', identities: 'simPlatformStudentIdentities', sessions: 'simPlatformStudentSessions' },
     window.SIMP_PATHS || {});
   var Approval = window.SIMP_APPROVALS;
 
@@ -123,14 +123,14 @@
     try { return JSON.parse(localStorage.getItem(LS_PROFILE) || 'null'); }
     catch (e) { return null; }
   }
-  function saveProfile(p) {
+  function saveProfile(p, options) {
     p = p || {};
     var old = getProfile();
     p.updatedAt = new Date().toISOString();
     /* keep a recovered profile's ORIGINAL registration date */
     p.createdAt = (old && old.createdAt) || p.createdAt || p.updatedAt;
     localStorage.setItem(LS_PROFILE, JSON.stringify(p));
-    syncProfile(old);
+    syncProfile(old, options || { restore: false });
     return p;
   }
   /* sha256 hex of the normalized e-mail — the deterministic recovery-doc key
@@ -285,9 +285,10 @@
      called at page load, so a profile registered while the platform was still
      in LOCAL mode joins the roster on the student's next visit. */
   var profileSyncP = Promise.resolve();
-  function syncProfile(previous) {
+  function syncProfile(previous, options) {
     if (!CONFIGURED) return;
     var p = getProfile();
+    options = options || { restore: true };
     if (!p) return;
     var epoch = profileEpoch;
     /* Separate high-water marks: a browser that synced its roster doc BEFORE
@@ -308,8 +309,13 @@
       var a = proof.then(function () {
         if (epoch !== profileEpoch) return;
         return needStudent
-        ? F.saveStudent(p).then(function () {
+        ? F.saveStudent(p, options).then(function (saved) {
             if (epoch !== profileEpoch) return;
+            if (saved) {
+              var isCurrent = getProfile() && getProfile().updatedAt === p.updatedAt;
+              p = Object.assign({}, saved, { uid: uid });
+              if (isCurrent) p = applyProfile(p);
+            }
             localStorage.setItem(LS_SYNCED, p.updatedAt);
             localStorage.setItem(LS_UID, uid);
           })
@@ -443,7 +449,7 @@
     if (!CONFIGURED) return Promise.reject(new Error('Firebase not configured'));
     // An older cached HTML page may load the new engine before it includes
     // approvals.js. Load the shared module before constructing the backend.
-    if (!Approval) return import('./approvals.js?v=20261203-approval').then(function () {
+    if (!Approval || !Approval.identities) return import('./approvals.js?v=20261203-consolidation').then(function () {
       Approval = window.SIMP_APPROVALS;
       return fb();
     });
@@ -522,6 +528,40 @@
           studentId: String(p.studentId || '').trim().toLowerCase()
         });
       }
+      function identityRef(p) {
+        if (!Approval.identity(p)) return Promise.reject(new Error('A student ID and email are required.'));
+        return Promise.all([emailKeyOf(p.email), emailKeyOf(p.studentId)]).then(function (keys) {
+          return D.doc(fs, PATHS.identities + '/' + keys.join('_'));
+        });
+      }
+      function sessionRef(u) { return D.doc(fs, PATHS.sessions + '/' + u.uid); }
+      function studentContext(p, forceIdentity) {
+        return ensureAnon().then(function (u) {
+          return D.getDocFromServer(sessionRef(u)).then(function (s) {
+            if (s.exists() && !forceIdentity) return { user: u, id: s.data().recordId, linked: true };
+            p = p || getProfile();
+            if (!Approval.identity(p)) return { user: u, id: u.uid };
+            return setRecoveryAccess(u, p).then(function () { return identityRef(p); }).then(function (ref) {
+              return D.getDocFromServer(ref);
+            }).then(function (index) {
+              if (!index.exists()) return { user: u, id: u.uid };
+              var entry = index.data();
+              if (!Approval.identity(entry) || Approval.identity(entry) !== Approval.identity(p) || entry.disabled) {
+                throw new Error('This login has been replaced. Use your current registration details.');
+              }
+              return D.setDoc(sessionRef(u), { recordId: entry.recordId }).then(function () {
+                return { user: u, id: entry.recordId, linked: true };
+              });
+            });
+          });
+        }).then(function (ctx) { ctx.ref = D.doc(fs, PATHS.students + '/' + ctx.id); return ctx; });
+      }
+      function indexRecord(p, id) {
+        var entry = Approval.record(p, false);
+        delete entry.approved;
+        entry.recordId = id;
+        return entry;
+      }
       return {
         auth: auth,
         studentUid: function () { return ensureAnon().then(function (u) { return u.uid; }); },
@@ -534,14 +574,49 @@
             function () { cb(null); });
         },
         saveConfig: function (c) { c.updated = new Date().toISOString(); return D.setDoc(confRef, c); },
-        saveStudent: function (p) {
+        saveStudent: function (p, options) {
+          options = options || {};
           return ensureAnon().then(function (u) {
             var doc = {};
             PROFILE_FIELDS.concat(['createdAt', 'updatedAt']).forEach(function (k) {
               if (p[k] != null && p[k] !== '') doc[k] = p[k];
             });
-            doc.uid = u.uid;
-            return D.setDoc(D.doc(fs, PATHS.students + '/' + u.uid), doc, { merge: true });
+            return setRecoveryAccess(u, p).then(function () { return identityRef(p); }).then(function (inputRef) {
+              return D.runTransaction(fs, function (tx) {
+                return Promise.all([tx.get(sessionRef(u)), tx.get(inputRef)]).then(function (first) {
+                  var bound = first[0].exists() && first[0].data().recordId;
+                  var index = first[1].exists() ? first[1].data() : null;
+                  var restoreExisting = options.restore || (!bound && index);
+                  if (!bound && index && index.disabled) throw new Error('Use your current registration details.');
+                  var id = bound || (index && index.recordId) || u.uid;
+                  var ref = D.doc(fs, PATHS.students + '/' + id);
+                  return tx.get(ref).then(function (snap) {
+                    if (!snap.exists() && bound && options.restore) throw new Error('Registration was removed by the instructor.');
+                    if (!snap.exists() && bound && id !== u.uid) {
+                      // Explicit registration after instructor deletion starts a new record.
+                      id = u.uid; ref = D.doc(fs, PATHS.students + '/' + id);
+                    }
+                    var existing = snap.exists() ? snap.data() : null;
+                    var saved = existing && restoreExisting ? existing : Object.assign({}, existing || {}, doc, { uid: id });
+                    return Promise.all([identityRef(saved), existing ? identityRef(existing) : null]).then(function (refs) {
+                      return Promise.all([tx.get(refs[0]), refs[1] ? tx.get(refs[1]) : null]).then(function (indices) {
+                        var target = indices[0];
+                        if (target.exists() && (target.data().recordId !== id || target.data().disabled)) {
+                          throw new Error('Those details already belong to another registration. Log in with them instead.');
+                        }
+                        if (!existing || !restoreExisting) tx.set(ref, Object.assign({}, doc, { uid: id }), { merge: true });
+                        if (!target.exists()) tx.set(refs[0], indexRecord(saved, id));
+                        if (existing && indices[1].exists() && Approval.identity(existing) !== Approval.identity(saved)) {
+                          tx.set(refs[1], Object.assign(indexRecord(existing, id), { disabled: true }));
+                        }
+                        if (!bound || bound !== id) tx.set(sessionRef(u), { recordId: id });
+                        return saved;
+                      });
+                    });
+                  });
+                });
+              });
+            });
           });
         },
         /* Live roster (admin-only per the rules): cb(rows) now and on every
@@ -589,13 +664,19 @@
             var ref = D.doc(fs, PATHS.students + '/' + uid);
             return D.getDoc(ref).then(function (snap) {
               var data = snap.exists() ? snap.data() : {};
-              return Promise.all([data.email ? emailKeyOf(data.email) : null, approvalRef(data)]).then(function (keys) {
+              var identities = Approval.identities(data);
+              return Promise.all(identities.map(function (identity) {
+                return Promise.all([emailKeyOf(identity.email), approvalRef(identity), identityRef(identity)]);
+              })).then(function (keys) {
                 var batch = D.writeBatch(fs);
                 batch.delete(ref);
                 batch.delete(D.doc(fs, PATHS.recoveryAccess + '/' + uid));
-                if (keys[0]) batch.delete(D.doc(fs, PATHS.recovery + '/' + keys[0]));
                 // Retain a revocation so a new login or repeated migration cannot revive access.
-                if (keys[1]) setApproval(batch, keys[1], data, false);
+                keys.forEach(function (key, i) {
+                  batch.delete(D.doc(fs, PATHS.recovery + '/' + key[0]));
+                  batch.delete(key[2]);
+                  setApproval(batch, key[1], identities[i], false);
+                });
                 return batch.commit();
               });
             });
@@ -607,7 +688,7 @@
            onto the e-mail recovery doc, so the markers survive a device
            switch (a replay can't be earned by changing browsers). */
         saveCompleted: function (m) {
-          return ensureAnon().then(function (u) {
+          return studentContext().then(function (ctx) {
             var clean = {}, patch = {};
             Object.keys(m || {}).forEach(function (k) {
               /* src records WHO ESTABLISHED the completion, not who wrote it
@@ -623,7 +704,7 @@
               patch['completed.' + k] = clean[k];
             });
             if (!Object.keys(patch).length) return;
-            var ref = D.doc(fs, PATHS.students + '/' + u.uid);
+            var ref = ctx.ref;
             /* uid included in the fallback so the write also passes the CREATE
                rule when the profile sync hasn't made the doc yet. */
             // A completion arriving from an open game must not resurrect a
@@ -676,6 +757,10 @@
           var C = window.SIMP_COMPLETIONS, fields = PROFILE_FIELDS.concat(['createdAt', 'updatedAt']);
           if (!C) return Promise.reject(new Error('Completion helpers are not loaded. Refresh the admin page.'));
           var groups = C.groupByStudent(rows), byEmail = new Map();
+          rows = (rows || []).flatMap(function (r) {
+            return Approval.identities(r).map(function (identity) { return Object.assign({}, r, identity); });
+          });
+          groups = C.groupByStudent(rows);
           (rows || []).forEach(function (r) {
             var email = String(r && r.email || '').trim().toLowerCase();
             if (!email) return;
@@ -722,7 +807,15 @@
                 return D.getDocFromServer(D.doc(fs, PATHS.recovery + '/' + key));
               });
             });
-          }).then(function (snap) { return snap.exists() ? snap.data() : null; }).catch(function (e) {
+          }).then(function (snap) {
+            if (!snap.exists()) return null;
+            var recovered = snap.data();
+            return studentContext({ email: email, studentId: studentId }, true).then(function (ctx) {
+              return D.getDocFromServer(ctx.ref).then(function (record) {
+                return record.exists() && (ctx.linked || Approval.identity(record.data()) === Approval.identity(recovered)) ? record.data() : recovered;
+              });
+            });
+          }).catch(function (e) {
             if (e && (e.code === 'permission-denied' || e.code === 'not-found')) return null;
             throw e;
           });
@@ -840,15 +933,24 @@
                 if (!s.exists()) throw new Error('Registration no longer exists. Refresh the roster.');
                 return s.data();
               });
-              return Promise.all([Promise.all(rows.concat([patch]).map(approvalRef)),
-                Promise.all(rows.concat([patch]).map(function (r) { return emailKeyOf(r.email || ''); }))]).then(function (keys) {
-                var approvalRefs = keys[0], emails = keys[1], target = rows.length;
-                return Promise.all(approvalRefs.map(function (ref) { return ref ? tx.get(ref) : null; })).then(function (grants) {
+              var identitiesByKey = new Map();
+              rows.flatMap(Approval.identities).forEach(function (identity) { identitiesByKey.set(Approval.identity(identity), identity); });
+              var oldIdentities = Array.from(identitiesByKey.values()), allIdentities = oldIdentities.concat([patch]);
+              return Promise.all([Promise.all(allIdentities.map(approvalRef)),
+                Promise.all(allIdentities.map(function (r) { return emailKeyOf(r.email || ''); })),
+                Promise.all(allIdentities.map(identityRef))]).then(function (keys) {
+                var approvalRefs = keys[0], emails = keys[1], indices = keys[2], target = oldIdentities.length;
+                return Promise.all([Promise.all(approvalRefs.map(function (ref) { return ref ? tx.get(ref) : null; })),
+                  tx.get(indices[target])]).then(function (reads) {
+                  var grants = reads[0], destination = reads[1];
+                  if (destination.exists() && rows.every(function (r) { return r.uid !== destination.data().recordId; })) {
+                    throw new Error('Those details belong to another student. No records were changed.');
+                  }
                   // Existing target decisions (especially revocations) win. Otherwise carry
                   // the old identity's decision through this explicit instructor correction.
                   var approved = grants[target].exists()
                     ? Approval.decision(patch, grants[target].data())
-                    : rows.every(function (r, i) { return grants[i] && grants[i].exists() && Approval.decision(r, grants[i].data()); });
+                    : oldIdentities.every(function (r, i) { return grants[i] && grants[i].exists() && Approval.decision(r, grants[i].data()); });
                   var identities = [], completed = {};
                   function remember(p) {
                     var identity = { studentId: p.studentId || '', email: p.email || '' };
@@ -862,7 +964,7 @@
                   });
                   remember(patch);
                   var metadata = { metadata: true, identities: identities };
-                  refs.forEach(function (ref) { tx.update(ref, Object.assign({}, patch, { approved: approved, 'completed.__profileHistory': metadata })); });
+                  refs.forEach(function (ref) { tx.update(ref, Object.assign({}, patch, { approved: approved, loginIdentities: Approval.identities(patch), 'completed.__profileHistory': metadata })); });
                   completed.__profileHistory = metadata;
                   var recovery = Object.assign({}, patch, { completed: completed });
                   if (rows[0].createdAt) recovery.createdAt = rows[0].createdAt;
@@ -871,12 +973,14 @@
                     if (key !== emails[target]) tx.delete(D.doc(fs, PATHS.recovery + '/' + key));
                   });
                   var revoked = new Set();
-                  rows.forEach(function (r, i) {
+                  oldIdentities.forEach(function (r, i) {
                     var identity = Approval.identity(r);
                     if (identity && identity !== Approval.identity(patch) && !revoked.has(identity)) {
                       setApproval(tx, approvalRefs[i], r, false); revoked.add(identity);
+                      tx.set(indices[i], Object.assign(indexRecord(r, rows[0].uid), { disabled: true }));
                     }
                   });
+                  tx.set(indices[target], indexRecord(patch, rows[0].uid));
                   setApproval(tx, approvalRefs[target], patch, approved);
                 });
               });
@@ -885,15 +989,16 @@
         },
         profileForLaunch: function () {
           var epoch = profileEpoch;
-          return ensureAnon().then(function (u) {
-            return D.getDocFromServer(D.doc(fs, PATHS.students + '/' + u.uid));
-          }).then(function (snap) {
+          return studentContext().then(function (ctx) {
+            return D.getDocFromServer(ctx.ref).then(function (snap) { return { snap: snap, user: ctx.user }; });
+          }).then(function (result) {
+            var snap = result.snap;
             if (!snap.exists()) throw new Error('Your registration must be approved before playing.');
             var data = snap.data();
             return readApproval(data, true).then(function (approval) {
               if (epoch !== profileEpoch) throw new Error('Your sign-in changed. Please sign in again before playing.');
               if (!Approval.decision(data, approval)) throw new Error('Your registration must be approved before playing.');
-              return applyProfile(data);
+              return applyProfile(Object.assign({}, data, { uid: result.user.uid }));
             });
           });
         },
@@ -915,10 +1020,11 @@
                 Approval.record(s.data(), approved); // validate before writing anything
                 return s.data();
               });
-              return Promise.all(rows.map(approvalRef)).then(function (approvalRefs) {
+              var identities = rows.flatMap(Approval.identities);
+              return Promise.all(identities.map(approvalRef)).then(function (approvalRefs) {
                 var written = new Set();
-                rows.forEach(function (row, i) {
-                  tx.update(refs[i], { approved: !!approved }); // compatibility with already-open older pages
+                rows.forEach(function (row, i) { tx.update(refs[i], { approved: !!approved }); });
+                identities.forEach(function (row, i) {
                   var identity = Approval.identity(row);
                   if (!written.has(identity)) { setApproval(tx, approvalRefs[i], row, approved); written.add(identity); }
                 });
@@ -933,8 +1039,8 @@
            unapproved, so the unlock lands within seconds even where the
            streaming channel is dead (see the initializeFirestore note). */
         watchApproval: function (cb) {
-          return ensureAnon().then(function (u) {
-            var ref = D.doc(fs, PATHS.students + '/' + u.uid);
+          return studentContext().then(function (ctx) {
+            var ref = ctx.ref;
             var last, lastExists, data = null, grant = null, ready = false;
             var identity = '', generation = 0, closed = false, grantRef = null, unGrant = null;
             var emit = function () {
@@ -954,7 +1060,7 @@
               if (closed) return;
               data = snap.exists() ? snap.data() : null;
               if (data && data.updatedAt && (!getProfile() || data.updatedAt > (getProfile().updatedAt || ''))) {
-                applyProfile(data);
+                applyProfile(Object.assign({}, data, { uid: ctx.user.uid }));
                 last = undefined;
               }
               if (data && applyRosterCompletions(data)) last = undefined;   // force a re-render
@@ -980,7 +1086,19 @@
                  (the push is immediate; the snapshot is a round-trip away). */
               if (!firstApplied) { firstApplied = true; syncCompleted(); }
             };
-            var un = D.onSnapshot(ref, apply, function () { data = null; ready = false; emit(); });
+            var recordId = ctx.id, recordVersion = 0, un = function () {};
+            function watchRecord(id) {
+              recordId = id; ref = D.doc(fs, PATHS.students + '/' + id);
+              var version = ++recordVersion;
+              un();
+              un = D.onSnapshot(ref, function (snap) { if (version === recordVersion) apply(snap); },
+                function () { if (version === recordVersion) { data = null; ready = false; emit(); } });
+            }
+            watchRecord(recordId);
+            var unSession = D.onSnapshot(sessionRef(ctx.user), function (snap) {
+              var id = snap.exists() ? snap.data().recordId : ctx.user.uid;
+              if (!closed && id !== recordId) watchRecord(id);
+            });
             /* Poll fallback for networks whose streaming channel is dead.
                Fast while the student is waiting to be approved, slow (and
                visible-tab only) afterwards — but NEVER stopped, because a
@@ -991,7 +1109,13 @@
               if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return;
               tick++;
               if (last === true && (tick % 6)) return;   // approved → ~every 30 s
-              D.getDocFromServer(ref).then(function (s) {
+              D.getDocFromServer(sessionRef(ctx.user)).then(function (session) {
+                if (closed) return;
+                var id = session.exists() ? session.data().recordId : ctx.user.uid;
+                if (id !== recordId) watchRecord(id);
+                return D.getDocFromServer(ref);
+              }).then(function (s) {
+                if (!s || closed) return;
                 apply(s);
                 var version = generation, r = grantRef;
                 if (r) return D.getDocFromServer(r).then(function (a) {
@@ -1000,7 +1124,7 @@
                 });
               }).catch(function () {});
             }, 5000) : null);
-            return function () { closed = true; generation++; un(); if (unGrant) unGrant(); if (timer) clearInterval(timer); };
+            return function () { closed = true; generation++; recordVersion++; un(); unSession(); if (unGrant) unGrant(); if (timer) clearInterval(timer); };
           });
         }
       };

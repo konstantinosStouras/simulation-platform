@@ -24,7 +24,34 @@ service cloud.firestore {
     }
 
     function ownRegistration() {
-      return get(/databases/$(database)/documents/simPlatformStudents/$(request.auth.uid)).data;
+      return get(/databases/$(database)/documents/simPlatformStudents/$(ownRecordId())).data;
+    }
+
+    function ownRecordId() {
+      return exists(/databases/$(database)/documents/simPlatformStudentSessions/$(request.auth.uid))
+        ? get(/databases/$(database)/documents/simPlatformStudentSessions/$(request.auth.uid)).data.recordId
+        : request.auth.uid;
+    }
+
+    function ownsStudent(id) {
+      return request.auth != null && (request.auth.uid == id || ownRecordId() == id);
+    }
+
+    function identityKey(data) {
+      return hashing.sha256(data.email.trim().lower()).toHexString().lower() + '_'
+        + hashing.sha256(data.studentId.trim().lower()).toHexString().lower();
+    }
+
+    function identityEntry(data) {
+      return get(/databases/$(database)/documents/simPlatformStudentIdentities/$(identityKey(data))).data;
+    }
+
+    function mayCreateStudent(id, data) {
+      let key = identityKey(data);
+      return (!exists(/databases/$(database)/documents/simPlatformStudentIdentities/$(key))
+          || (identityEntry(data).recordId == id && !identityEntry(data).get('disabled', false)))
+        && (ownRecordId() == id
+          || !exists(/databases/$(database)/documents/simPlatformStudents/$(ownRecordId())));
     }
 
     // One public doc: which simulations are active (+ pinned Session IDs).
@@ -33,8 +60,8 @@ service cloud.firestore {
       allow write: if isAdmin();
     }
 
-    // One doc per student, keyed by their anonymous-auth uid. Students write
-    // only their own doc with a bounded field set; the roster is admin-only.
+    // One stable doc per student. Session links let new and old browser logins
+    // use that record without recreating duplicate registration documents.
     // 'approved' is a compatibility mirror for older pages. The durable
     // decision lives in simPlatformApprovals. The ADMIN sets it, and a student can
     // never grant it to themselves — their create can't include it, and
@@ -45,6 +72,7 @@ service cloud.firestore {
       // (it only ever marks them as done; it grants nothing).
       allow create: if request.auth != null
         && request.auth.uid == uid
+        && mayCreateStudent(uid, request.resource.data)
         && request.resource.data.keys().hasOnly([
              'uid', 'name', 'email', 'studentId', 'age', 'gender',
              'nationality', 'country', 'levelOfStudy', 'workExperience',
@@ -54,17 +82,52 @@ service cloud.firestore {
         && request.resource.data.uid == uid;
       allow update: if isAdmin()
         || (request.auth != null
-        && request.auth.uid == uid
-        && request.resource.data.keys().hasOnly([
-             'uid', 'name', 'email', 'studentId', 'age', 'gender',
+        && ownsStudent(uid)
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly([
+             'name', 'email', 'studentId', 'age', 'gender',
              'nationality', 'country', 'levelOfStudy', 'workExperience',
              'occupation', 'industry', 'englishFluency', 'createdAt', 'updatedAt',
-             'completed', 'approved'
+             'completed'
            ])
         && request.resource.data.uid == uid
         && request.resource.data.get('approved', false) == resource.data.get('approved', false));
-      allow read: if isAdmin() || (request.auth != null && request.auth.uid == uid);
+      allow read: if isAdmin() || ownsStudent(uid);
       allow delete: if isAdmin();
+    }
+
+    match /simPlatformStudentIdentities/{key} {
+      allow get: if request.auth != null;
+      allow list: if isAdmin();
+      allow create: if isAdmin() || (request.auth != null
+        && request.resource.data.keys().hasOnly(['recordId', 'email', 'studentId', 'disabled'])
+        && !request.resource.data.get('disabled', false)
+        && key == identityKey(request.resource.data)
+        && ownsStudent(request.resource.data.recordId)
+        && sameIdentity(request.resource.data,
+          getAfter(/databases/$(database)/documents/simPlatformStudents/$(request.resource.data.recordId)).data));
+      allow update: if isAdmin() || (request.auth != null
+        && ownsStudent(resource.data.recordId)
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['disabled'])
+        && request.resource.data.disabled == true);
+      allow delete: if isAdmin();
+    }
+
+    match /simPlatformStudentSessions/{uid} {
+      allow get, delete: if isAdmin() || (request.auth != null && request.auth.uid == uid);
+      allow list: if isAdmin();
+      allow create, update: if isAdmin() || (request.auth != null && request.auth.uid == uid
+        && request.resource.data.keys().hasOnly(['recordId'])
+        && request.resource.data.recordId is string
+        && getAfter(/databases/$(database)/documents/simPlatformStudents/$(request.resource.data.recordId)).data.uid == request.resource.data.recordId
+        && (request.resource.data.recordId == uid
+          || (getAfter(/databases/$(database)/documents/simPlatformStudentIdentities/$(identityKey(recoveryAccess()))).data.recordId == request.resource.data.recordId
+            && !getAfter(/databases/$(database)/documents/simPlatformStudentIdentities/$(identityKey(recoveryAccess()))).data.get('disabled', false))));
+    }
+
+    // Reversible consolidation backups; never exposed to student clients.
+    match /simPlatformStudentArchive/{run}/records/{uid} {
+      allow read: if isAdmin();
+      allow write: if false;
     }
 
     // Existing production rules for Problem Solving. This simulation shares
@@ -140,7 +203,9 @@ service cloud.firestore {
              'nationality', 'country', 'levelOfStudy', 'workExperience',
              'occupation', 'industry', 'englishFluency', 'createdAt',
              'updatedAt', 'completed'
-           ]) && sameIdentity(request.resource.data, ownRegistration())
+           ]) && (sameIdentity(request.resource.data, ownRegistration())
+             || (identityEntry(request.resource.data).recordId == ownRecordId()
+               && !identityEntry(request.resource.data).get('disabled', false)))
           && key == hashing.sha256(request.resource.data.email.trim().lower()).toHexString().lower();
       }
       allow create: if isAdmin() || (request.auth != null && validRecovery());

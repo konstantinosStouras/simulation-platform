@@ -227,8 +227,8 @@
 <script>window.SIMP_BASE = '.';</script>
 <script src="./answers.js"></script>
 <script src="./catalog.js?v=20261203-integrations"></script>
-<script src="./approvals.js"></script>
-<script src="./platform.js?v=20261203-integrations"></script>
+<script src="./approvals.js?v=20261203-consolidation"></script>
+<script src="./platform.js?v=20261203-consolidation"></script>
 <script>
 (function () {
   'use strict';
@@ -341,7 +341,7 @@
         $('l-err').textContent = 'No registration matches that student ID and e-mail. Check both, or register if this is your first time.';
         return;
       }
-      P.saveProfile(p);
+      P.saveProfile(p, { restore: true });
       showSims();
     }).catch(function (e) {
       b.disabled = false; b.textContent = 'Log in';

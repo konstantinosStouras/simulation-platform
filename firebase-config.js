@@ -22,7 +22,9 @@ window.SIMP_ADMIN_EMAILS = ['admin@admin.com'];
 /* Firestore paths. */
 window.SIMP_PATHS = {
   config: 'simPlatform/config',        // one doc: { sims: { key: {active, sessionId, note} }, updated }
-  students: 'simPlatformStudents',     // one doc per student, keyed by anonymous-auth uid
+  students: 'simPlatformStudents',     // one stable doc per student
+  identities: 'simPlatformStudentIdentities', // exact login identity -> stable student record
+  sessions: 'simPlatformStudentSessions', // browser auth uid -> stable student record
   recovery: 'simPlatformRecovery',     // registration mirror keyed by sha256(e-mail) — returning-student restore
   approvals: 'simPlatformApprovals'    // durable instructor decisions keyed by student ID + e-mail
 };

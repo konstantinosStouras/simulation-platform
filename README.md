@@ -50,7 +50,9 @@ External sites can be added as launch links. They require a separate receiving i
 
 The console picker embeds the existing simulation admin pages. Each Firebase-backed simulation uses its own project and instructor account. The credential locker can use the same email/password across projects when those instructor accounts have actually been created; it does not create accounts or share authorization between projects.
 
-The roster groups repeated logins of the same identity and merges completion history. When one student ID appears with conflicting nonempty emails, the registrations remain separate. Admin edits, approval changes, and deletion operate only on the selected identity group. Ambiguous completion matches are reported without assigning a completion or suggesting that either identity be deleted.
+Each student has one stable roster record. Exact email/student-ID identities resolve through `simPlatformStudentIdentities`; authenticated browser sessions bind through `simPlatformStudentSessions`. Returning logins update that record instead of creating another roster row. Existing sessions can follow a consolidation redirect without changing the authentication UID used by an already-open simulation.
+
+When one student ID appears with conflicting nonempty emails, the registrations remain separate unless those aliases have been explicitly reviewed and consolidated. Admin approval and completion changes cover all recorded aliases of a consolidated student. Ambiguous completion matches are reported without assigning a completion or suggesting that either identity be deleted.
 
 **Verify from…** currently has adapters for Ideation Challenge, PortfolioFit, Answer Arena, and Search. Verification reads the simulations and updates only platform completion markers. It does not rewrite simulation registrations or results. Problem Solving has private matched registration exports but no platform verification adapter yet. Sustainable Supply Chains remains rejoinable during ongoing team play and is not subject to a play-once completion gate.
 
@@ -91,12 +93,21 @@ Publish the platform’s `main` branch through the website’s **Publish indepen
 
 For an installation that still predates durable approvals, first preview `node tools/migrate-approvals.cjs --project simulation-platform-233cf`. Applying that migration requires `--apply --backup <private-file-outside-repository>`. It creates missing decisions without modifying registration or simulation data and preserves existing decisions, including revocations. It is not a routine step for an already migrated installation.
 
+### Consolidating old login records
+
+Deploy the current rules and client before running `node tools/consolidate-students.cjs --project simulation-platform-233cf`. The default is a read-only preview. Exact identity matches can be consolidated automatically. `--aliases <private-json-file>` accepts explicitly reviewed groups of `{email, studentId}` pairs; it refuses cross-ID groups or conflicting approval decisions.
+
+Apply a reviewed plan with `--apply --backup <new-private-file-outside-repository>`. Every original roster document is saved in that backup and under the instructor-only `simPlatformStudentArchive/<run>/records` collection. The canonical record keeps the earliest registration date, current merged completion decisions, all historical completion entries with their source UIDs, and every original login UID. Approval and recovery documents are preserved. No simulation database is written.
+
+The migration installs complete canonical records and login routes before conditionally removing duplicates. Version checks stop it if live source data changes. Keep both the backup and its `.result.json` verification snapshot for a reviewed rollback; never restore over newer student activity without reconciling those changes. Already-open legacy platform pages should be refreshed after rollout.
+
 ## Validation
 
 Self-contained regression checks:
 
 ```sh
 node tools/approval-guard.cjs
+node tools/consolidation-guard.cjs
 node tools/recovery-guard.cjs
 node tools/profile-isolation-guard.cjs
 node tools/completion-guard.mjs

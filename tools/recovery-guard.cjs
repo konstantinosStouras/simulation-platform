@@ -39,7 +39,8 @@ const clone = value => JSON.parse(JSON.stringify(value));
     assert.deepEqual(clone(h.P.completed()), {
       'search-v2': recent.completed['search-v2'], portfoliofit: old.completed.portfoliofit
     });
-    const active = docs.get('simPlatformStudents/' + h.auth.currentUser.uid);
+    const activeId = docs.get('simPlatformStudentSessions/' + h.auth.currentUser.uid).recordId;
+    const active = docs.get('simPlatformStudents/' + activeId);
     assert.deepEqual(active.completed, recovered.completed);
   }
   for (const r of original) assert.deepEqual(docs.get('simPlatformStudents/' + r.uid).completed, r.completed);
@@ -72,6 +73,6 @@ const clone = value => JSON.parse(JSON.stringify(value));
   await aliases.F.backfillRecovery([old, recent, newest, alternate]);
   assert.equal(aliases.docs.get(recoveryKey(alternate.email)).completed, undefined);
   assert.equal(aliases.docs.get(recoveryKey(alternate.email)).email, alternate.email);
-  assert.ok(h.writes.every(p => /^simPlatform(Students|Approvals|Recovery|RecoveryAccess)\//.test(p)), 'no simulation database writes');
+  assert.ok(h.writes.every(p => /^simPlatform(Students|Approvals|Recovery|RecoveryAccess|StudentIdentities|StudentSessions)\//.test(p)), 'no simulation database writes');
   console.log('PASS: duplicate completion merge, repeated approved logins, manual marks, revocations, stale backfills and identity isolation');
 })().catch(e => { console.error(e); process.exitCode = 1; });

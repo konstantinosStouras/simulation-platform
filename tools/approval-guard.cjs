@@ -65,8 +65,8 @@ const student = { name: 'Returning Student', email: 'returning@example.test', st
   assert.equal(docs.has('simPlatformStudents/deleted'), false);
   assert.equal(docs.get(ref(student)).approved, true);
 
-  const currentUid = h.auth.currentUser.uid;
-  await F.deleteStudents([currentUid]);
+  assert.equal((await F.listStudents()).length, 1, 'returning logins reuse one student record');
+  await F.deleteStudents(['u1']);
   await assert.rejects(() => F.profileForLaunch(), /approved/);
   assert.equal(docs.get(ref(student)).approved, false);
   await F.saveStudent(student); // explicit registration after deletion still needs approval
@@ -74,15 +74,16 @@ const student = { name: 'Returning Student', email: 'returning@example.test', st
   await P.logout();
   await F.saveStudent({ ...student, studentId: 'someone-else', email: 'else@example.test' });
   await assert.rejects(() => F.profileForLaunch(), /approved/);
-  assert.ok(h.writes.every(p => /^simPlatform(Students|Recovery|RecoveryAccess|Approvals)\//.test(p)), 'no simulation writes');
+  assert.ok(h.writes.every(p => /^simPlatform(Students|Recovery|RecoveryAccess|Approvals|StudentIdentities|StudentSessions)\//.test(p)), 'no simulation writes');
 
   // A restored profile's sync timestamp belongs to its original auth uid.
   const storage = new Map([['simp:profile:v1', JSON.stringify(student)],
     ['simp:profile-synced:v1', student.updatedAt], ['simp:profile-uid:v1', 'old-browser']]);
   const rotated = await harness({ storage, docs, uid: 'new-browser' });
   await rotated.P.syncProfile();
-  assert.ok(docs.has('simPlatformStudents/new-browser'), 'a changed auth uid must sync its own registration');
-  await rotated.F.deleteStudents(['new-browser']);
+  const savedId = docs.get('simPlatformStudentSessions/new-browser').recordId;
+  assert.ok(docs.has('simPlatformStudents/' + savedId), 'a changed auth uid must bind its student record');
+  await rotated.F.deleteStudents([savedId]);
   await rotated.P.syncProfile();
   assert.equal(docs.has('simPlatformStudents/new-browser'), false, 'ordinary sync must not recreate an instructor-deleted registration');
 

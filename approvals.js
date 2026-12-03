@@ -18,6 +18,17 @@
     if (!identity(row)) throw new Error('Approval requires a student ID and e-mail.');
     return { email: normalize(row.email), studentId: normalize(row.studentId), approved: !!approved };
   }
+  function identities(row) {
+    var seen = new Set(), result = [];
+    [row].concat((row && row.loginIdentities) || []).forEach(function (value) {
+      var key = identity(value);
+      if (key && !seen.has(key)) {
+        seen.add(key);
+        result.push({ email: normalize(value.email), studentId: normalize(value.studentId) });
+      }
+    });
+    return result;
+  }
   function decorate(rows, approvals) {
     var byIdentity = new Map();
     (approvals || []).forEach(function (a) { byIdentity.set(identity(a), a); });
@@ -38,5 +49,5 @@
     });
     return Array.from(records.values());
   }
-  return { identity: identity, decision: decision, record: record, decorate: decorate, legacyRecords: legacyRecords };
+  return { identity: identity, identities: identities, decision: decision, record: record, decorate: decorate, legacyRecords: legacyRecords };
 });
