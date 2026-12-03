@@ -13,6 +13,7 @@ jobs:
       - name: Approval persistence and profile isolation
         run: |
           node tools/approval-guard.cjs
+          node tools/recovery-guard.cjs
           node tools/profile-isolation-guard.cjs
           node tools/completion-guard.mjs
           node tools/profile-update-guard.cjs

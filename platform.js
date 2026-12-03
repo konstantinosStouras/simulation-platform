@@ -529,23 +529,48 @@
             return Approval.decorate(rowsOf(snaps[0]), rowsOf(snaps[1]));
           });
         },
-        /* Admin-side backfill: write the e-mail recovery doc for every roster
-           row — students who registered BEFORE the recovery feature existed
-           have none, and without one they cannot log back in by e-mail.
-           Idempotent (merge); resolves to how many rows were written. */
+        /* Admin-side backfill: one recovery copy per e-mail, with the same
+           merged completion history as the roster. Only fill missing data:
+           an existing recovery decision may be newer than this snapshot. */
         backfillRecovery: function (rows) {
-          var fields = ['name', 'email', 'studentId', 'age', 'gender', 'nationality',
-                        'country', 'levelOfStudy', 'workExperience', 'occupation',
-                        'industry', 'englishFluency', 'createdAt', 'updatedAt'];
-          var todo = (rows || []).filter(function (r) { return r && r.email; });
-          return Promise.all(todo.map(function (r) {
+          var C = window.SIMP_COMPLETIONS, fields = PROFILE_FIELDS.concat(['createdAt', 'updatedAt']);
+          if (!C) return Promise.reject(new Error('Completion helpers are not loaded. Refresh the admin page.'));
+          var groups = C.groupByStudent(rows), byEmail = new Map();
+          (rows || []).forEach(function (r) {
+            var email = String(r && r.email || '').trim().toLowerCase();
+            if (!email) return;
+            if (!byEmail.has(email)) byEmail.set(email, []);
+            byEmail.get(email).push(r);
+          });
+          return Promise.all(Array.from(byEmail.values()).map(function (duplicates) {
+            duplicates = duplicates.slice().sort(C.docNewer);
+            var r = duplicates[0];
+            // E-mail recovery cannot disambiguate different student IDs.
+            if (duplicates.some(function (other) { return C.rowKey(other) !== C.rowKey(r); })) return false;
+            var completed = groups[C.rowKey(r)].completed;
             return emailKeyOf(r.email).then(function (key) {
-              var doc = {};
-              fields.forEach(function (k) { if (r[k] != null && r[k] !== '') doc[k] = r[k]; });
-              if (r.completed) doc.completed = r.completed;
-              return D.setDoc(D.doc(fs, PATHS.recovery + '/' + key), doc, { merge: true });
+              var ref = D.doc(fs, PATHS.recovery + '/' + key);
+              return D.runTransaction(fs, function (tx) {
+                return tx.get(ref).then(function (snap) {
+                  var current = snap.exists() ? snap.data() : {}, patch = {};
+                  if (current.studentId && C.studentKey(current) !== C.studentKey(r)) return false;
+                  fields.forEach(function (k) {
+                    if ((current[k] == null || current[k] === '') && r[k] != null && r[k] !== '') patch[k] = r[k];
+                  });
+                  if (!snap.exists()) {
+                    if (Object.keys(completed).length) patch.completed = completed;
+                    tx.set(ref, patch);
+                  } else {
+                    Object.keys(completed).forEach(function (k) {
+                      if (!Object.prototype.hasOwnProperty.call(current.completed || {}, k)) patch['completed.' + k] = completed[k];
+                    });
+                    if (Object.keys(patch).length) tx.update(ref, patch);
+                  }
+                  return true;
+                });
+              });
             });
-          })).then(function (x) { return x.length; });
+          })).then(function (results) { return results.filter(Boolean).length; });
         },
         getRecovery: function (email) {
           return emailKeyOf(email).then(function (key) {

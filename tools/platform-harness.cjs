@@ -76,6 +76,7 @@ module.exports = async function harness({ docs = new Map(), storage = new Map(),
       signOut: async () => { auth.currentUser = null; }
     }, D]
   };
+  vm.runInNewContext(readFileSync(__dirname + '/../completions.js', 'utf8'), context);
   let source = readFileSync(__dirname + '/../platform.js', 'utf8');
   source = source.replace(/Promise\.all\(\[\s*import\(U \+ 'firebase-app.js'\),\s*import\(U \+ 'firebase-auth.js'\),\s*import\(U \+ 'firebase-firestore.js'\)\s*\]\)/, 'Promise.resolve(modules)');
   vm.runInNewContext(source, context);
