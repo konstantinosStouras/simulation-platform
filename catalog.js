@@ -177,7 +177,7 @@ window.SIMP_CATALOG = [
       idNote: 'the student ID and email in the completed run’s saved platform profile. Older records without a full profile are matched using their participant ID.'
     },
     adminUrl: '/lab/search-v2/admin/', adminAuth: 'firebase',
-    adminNote: 'Use your Search instructor account. Platform launches save the complete registration with the participant and run summary, and exports include those fields alongside gameplay. A claimed participant code can resume only in its original browser unless the instructor releases it.'
+    adminNote: 'Use your Search instructor account. Platform launches save the complete registration with the participant and run summary, and exports include those fields alongside gameplay. Students reopening Search through an approved platform login recover their saved run in another browser without an instructor device release.'
   },
   {
     key: 'jagged', title: 'Trust the AI?', icon: '🤖',

@@ -27,3 +27,4 @@ jobs:
           node tools/match-guard.mjs
           node tools/catalog-guard.cjs
           node tools/integration-guard.cjs
+          node tools/participant-resume-guard.cjs

@@ -182,17 +182,29 @@ service cloud.firestore {
     // Platform registration is private; only the response owner and instructor
     // may read it. Public benchmark responses retain their existing schema.
     match /problemSolvingProfiles/{id} {
-      allow get: if isAdmin() || (request.auth != null && resource.data.owner == request.auth.uid);
+      allow get: if isAdmin() || (request.auth != null && (resource.data.owner == request.auth.uid
+        || (resource.data.get('platformRecordId','') == ownRecordId() && ownsStudent(ownRecordId()))));
       allow list: if isAdmin();
       allow create: if request.auth != null
         && id.matches('[a-zA-Z0-9-]{20,80}')
-        && request.resource.data.keys().hasOnly(['owner', 'profileJson'])
+        && request.resource.data.keys().hasOnly(['owner', 'profileJson', 'platformRecordId'])
+        && (!('platformRecordId' in request.resource.data) || request.resource.data.platformRecordId == ownRecordId())
         && request.resource.data.owner == request.auth.uid
         && getAfter(/databases/$(database)/documents/problemSolvingResponses/$(id)).data.owner == request.auth.uid
         && request.resource.data.profileJson is string
         && request.resource.data.profileJson.size() > 2
         && request.resource.data.profileJson.size() <= 16000;
       allow update, delete: if false;
+    }
+
+    match /problemSolvingProgress/{recordId} {
+      allow get: if isAdmin() || ownsStudent(recordId);
+      allow list, delete: if isAdmin();
+      allow create, update: if ownsStudent(recordId)
+        && request.resource.data.keys().hasOnly(['recordId','stateJson'])
+        && request.resource.data.recordId == recordId
+        && request.resource.data.stateJson is string
+        && request.resource.data.stateJson.size() <= 180000;
     }
 
     // Durable approval keyed by SHA-256(JSON.stringify([normalized e-mail,

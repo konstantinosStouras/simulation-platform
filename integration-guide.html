@@ -123,6 +123,11 @@ const exportRow = { participantId, ...profileColumns, ...resultColumns };</code>
     <p>Run the SDK and attachment tests with <code>node tools/integration-guard.cjs</code>. Test your own backend rules and real UI as well.</p>
     <p><a href="./INTEGRATION.md">Full developer notes and transaction examples</a> · <a href="./integration.js">Receiving SDK</a> · <a href="./integration-firestore.js">Firestore attachment module</a></p>
   </section>
+  <section class="card">
+    <h2>Reopen saved work in another browser</h2>
+    <p>Profile transfer and account recovery are separate steps. A receiving simulation must restore the same account before it reads saved gameplay. Ideation Challenge, PortfolioFit, Answer Arena and Sustainable Supply Chains use a verified platform login to recover an existing participant account. Search has its own recovery endpoint. Fast Fashion keeps its verified account sign-in.</p>
+    <p>For a new integration, follow <a href="./RESUME.md">the account recovery contract</a>. Never claim a saved account from a student ID or a browser handoff alone. Keep each simulation’s class membership and saved attempt intact.</p>
+  </section>
   <p id="copy-status" class="status" role="status" aria-live="polite"></p>
   <footer>Existing connected simulations keep their current integrations. This reusable contract is for receiving applications that have storage and access rules of their own.</footer>
 </main>
